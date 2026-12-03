@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Name=Receive GhostNet JS8
+Comment=Receive the Thursday night GhostNet North America JS8Call net (receive only)
+Exec=/opt/emcomm-tools/bin/et-net-rx receive ghostnet-na-js8
+Icon=js8call_icon
+Terminal=false
+X-MultipleArgs=false
+Type=Application
+Categories=HamRadio;
+StartupNotify=false

@@ -1,0 +1,19 @@
+{
+  "name": "GhostNet North America JS8",
+  "app": "js8call",
+  "schedule": "Thursday nights, Fridays 0100-0130Z",
+  "day": 5,
+  "windows": [
+    { "start": "00:55", "end": "01:35", "freq": 7107000 }
+  ],
+  "rig_mode": "PKTUSB",
+  "js8call": {
+    "groups": ["@GHOSTNET", "@GSTFLASH"],
+    "alert_groups": ["@GSTFLASH"],
+    "conf": { "SubMode": "0" }
+  },
+  "capture": "messages",
+  "verify": { "type": "none" },
+  "folder": "GhostNet",
+  "missed": "Try again next Thursday night."
+}

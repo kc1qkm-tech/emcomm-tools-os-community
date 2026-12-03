@@ -1,0 +1,20 @@
+{
+  "name": "GhostNet North America-Australia JS8 bridge",
+  "app": "js8call",
+  "schedule": "Saturdays 1200-1300Z (20 m) and 1330-1400Z (80 m)",
+  "day": 6,
+  "windows": [
+    { "start": "11:55", "end": "13:00", "freq": 14107000 },
+    { "start": "13:25", "end": "14:00", "freq": 3575000 }
+  ],
+  "rig_mode": "PKTUSB",
+  "js8call": {
+    "groups": ["@GHOSTNET", "@GSTFLASH"],
+    "alert_groups": ["@GSTFLASH"],
+    "conf": { "SubMode": "0" }
+  },
+  "capture": "messages",
+  "verify": { "type": "none" },
+  "folder": "GhostNet",
+  "missed": "Try again next Saturday."
+}

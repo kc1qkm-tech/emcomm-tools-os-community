@@ -48,5 +48,5 @@ stow -v -d /opt ${APP} -t /usr/local
 
 cd ${CWD_DIR}
 
-# One-click, receive-only net launchers (et-net-rx: AmRRON AIB, GhostNet RTTY)
+# One-click, receive-only net launchers (et-net-rx: AmRRON AIB, GhostNet RTTY and JS8)
 cp -v ../overlay/usr/share/applications/et-net-rx-*.desktop /usr/share/applications/

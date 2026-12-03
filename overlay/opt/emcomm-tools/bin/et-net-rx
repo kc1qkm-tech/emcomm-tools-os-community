@@ -9,8 +9,9 @@
 # the same name). A source names the app, the UTC day and time windows, the
 # frequencies, the modem and how results are captured and checked.
 #
-# Supported apps    : fldigi
-# Supported capture : files (flmsg/flamp), text (received text)
+# Supported apps    : fldigi, js8call
+# Supported capture : fldigi: files (flmsg/flamp), text (received text)
+#                     js8call: messages (directed messages, optionally by group)
 # Supported verify  : pgp, none
 #
 # Preconditions
@@ -27,6 +28,13 @@ USER_SRC_DIR="${HOME}/.config/emcomm-tools/net-rx.d"
 RX_DATA_DIR="${HOME}/.local/share/emcomm-tools/net-rx"
 FLDIGI_RX_CONF_DIR="${RX_DATA_DIR}/fldigi"
 FLDIGI_RPC="http://127.0.0.1:7362/RPC2"
+
+# JS8Call runs as a separate instance ("JS8Call - net-rx") with its own config
+# and an API port that the normal JS8Call config does not use.
+JS8_RIG_NAME="net-rx"
+JS8_CONF="${HOME}/.config/JS8Call.ini"
+JS8_RX_CONF="${HOME}/.config/JS8Call - ${JS8_RIG_NAME}.ini"
+JS8_API_PORT=2443
 NBEMS_DIR="${HOME}/.nbems"
 POLL_SECONDS=5
 
@@ -80,13 +88,10 @@ load_source() {
   SRC_MISSED=$(sj .missed)
   [[ -z "${SRC_FOLDER}" ]] && SRC_FOLDER=${SRC_ID}
 
-  case ${SRC_APP} in
-    fldigi) ;;
+  case "${SRC_APP}:${SRC_CAPTURE}" in
+    fldigi:files|fldigi:text|js8call:messages) ;;
+    fldigi:*|js8call:*) fail "${SRC_NAME}: capture '${SRC_CAPTURE}' is not supported for ${SRC_APP}." ;;
     *) fail "${SRC_NAME}: app '${SRC_APP}' is not supported yet." ;;
-  esac
-  case ${SRC_CAPTURE} in
-    files|text) ;;
-    *) fail "${SRC_NAME}: capture '${SRC_CAPTURE}' is not supported." ;;
   esac
 }
 
@@ -178,6 +183,90 @@ fldigi_text_stop() {
   rpc rx.get_data | tr -d '\r\n' \
     | sed -n 's|.*<base64>\([^<]*\)</base64>.*|\1|p' \
     | base64 -d >> "${RAW_TEXT}" 2>/dev/null
+}
+
+##################
+# JS8Call adapter
+##################
+
+# Set key=value in the [Configuration] section, adding the key if missing.
+js8_set() {
+  local file=$1 key=$2 value=$3 tmp
+  tmp=$(mktemp)
+  awk -v key="${key}" -v value="${value}" '
+    /^\[/ {
+      if (in_conf && !done) { print key "=" value; done = 1 }
+      in_conf = ($0 == "[Configuration]")
+    }
+    in_conf && index($0, key "=") == 1 { if (!done) print key "=" value; done = 1; next }
+    { print }
+    END { if (in_conf && !done) print key "=" value }
+  ' "${file}" > "${tmp}" && cat "${tmp}" > "${file}"
+  rm -f "${tmp}"
+}
+
+js8_api_up() {
+  (exec 3<>/dev/tcp/127.0.0.1/${JS8_API_PORT}) 2>/dev/null
+}
+
+# Start a separate receive-only JS8Call instance from a copy of the user's
+# config, so source settings never change normal JS8Call use.
+js8_start() {
+  /opt/emcomm-tools/bin/et-kill-all
+  pkill -f -- "js8call --rig-name ${JS8_RIG_NAME}$" 2>/dev/null
+  /opt/emcomm-tools/bin/et-js8call update-config > /dev/null || fail "JS8Call setup failed. Check the radio, audio interface and callsign."
+
+  cp "${JS8_CONF}" "${JS8_RX_CONF}"
+
+  while IFS=$'\t' read -r key value; do
+    [[ "${key}" =~ ^[A-Za-z0-9_]+$ && "${value}" =~ ^[A-Za-z0-9@,._:-]*$ ]] || continue
+    js8_set "${JS8_RX_CONF}" "${key}" "${value}"
+  done < <(jq -r '.js8call.conf // {} | to_entries[] | "\(.key)\t\(.value)"' "${SRC}")
+
+  # Receive only. Applied last so a source cannot turn transmitting back on.
+  js8_set "${JS8_RX_CONF}" AutoreplyOnAtStartup false
+  js8_set "${JS8_RX_CONF}" HeartbeatAckSNR false
+  js8_set "${JS8_RX_CONF}" TxQSYAllowed false
+  js8_set "${JS8_RX_CONF}" SpotToAPRS false
+  js8_set "${JS8_RX_CONF}" PSKReporter false
+  js8_set "${JS8_RX_CONF}" UDPEnabled false
+  js8_set "${JS8_RX_CONF}" AcceptTCPRequests false
+  js8_set "${JS8_RX_CONF}" TCPEnabled true
+  js8_set "${JS8_RX_CONF}" TCPServer 127.0.0.1
+  js8_set "${JS8_RX_CONF}" TCPServerPort ${JS8_API_PORT}
+
+  /usr/bin/js8call --rig-name ${JS8_RIG_NAME} > /dev/null 2>&1 &
+
+  # The API port is only set in the receive-only config, so reaching it also
+  # proves JS8Call loaded that config.
+  for i in $(seq 1 60); do
+    js8_api_up && break
+    sleep 1
+  done
+  js8_api_up || fail "JS8Call did not start in receive-only mode."
+  et-log "net-rx: JS8Call ready (receive only, API port ${JS8_API_PORT})"
+}
+
+# Record API events in the background; reconnect if JS8Call drops the link.
+js8_capture_start() {
+  RAW_JSON=$(mktemp)
+  (
+    while true; do
+      if exec 3<>/dev/tcp/127.0.0.1/${JS8_API_PORT}; then
+        while IFS= read -r line <&3; do
+          printf '%s\n' "${line}" >> "${RAW_JSON}"
+        done
+        exec 3<&-
+      fi
+      sleep ${POLL_SECONDS}
+    done
+  ) 2>/dev/null &
+  JS8_CAPTURE_PID=$!
+}
+
+js8_capture_stop() {
+  pkill -P ${JS8_CAPTURE_PID} 2>/dev/null
+  kill ${JS8_CAPTURE_PID} 2>/dev/null
 }
 
 #######
@@ -350,6 +439,56 @@ collect_text() {
   xdg-open "${clean}" > /dev/null 2>&1 &
 }
 
+# Directed messages from the JS8Call API, optionally only to the source groups.
+collect_messages() {
+  local out stamp raw msgs groups alerts
+  if [[ ! -s "${RAW_JSON}" ]]; then
+    rm -f "${RAW_JSON}"
+    notify_user "Nothing received. ${SRC_MISSED}"
+    return 1
+  fi
+
+  out=$(out_dir)
+  stamp=$(date -u +%H%MZ)
+  raw="${out}/${SRC_ID}-${stamp}-raw.jsonl"
+  msgs="${out}/${SRC_ID}-${stamp}.txt"
+  cp "${RAW_JSON}" "${raw}"
+  rm -f "${RAW_JSON}"
+
+  groups=$(jq -c '.js8call.groups // []' "${SRC}")
+  alerts=$(jq -c '.js8call.alert_groups // []' "${SRC}")
+
+  jq -R -r --argjson groups "${groups}" '
+    fromjson? | select(.type == "RX.DIRECTED") | .params
+    | select(($groups | length) == 0 or (.TO as $to | $groups | index($to)))
+    | "\((.UTC / 1000 | floor | strftime("%H%MZ"))) \(.FROM) > \(.TO): \((.TEXT // "") | sub("[\\s♢]+$"; "")) (SNR \(.SNR), \(.OFFSET) Hz)"
+  ' "${raw}" | awk '!seen[$0]++' > "${msgs}"
+
+  local count heard
+  count=$(wc -l < "${msgs}")
+  heard=$(jq -R -r 'fromjson? | select(.type == "RX.DIRECTED" or .type == "RX.ACTIVITY") | .params.FROM // empty' "${raw}" \
+    | sort -u | grep -c .)
+
+  if [[ ${count} -eq 0 ]]; then
+    rm -f "${msgs}"
+    notify_user "No messages for $(echo "${groups}" | jq -r 'join(" ")'). Heard ${heard} stations. Raw log saved in ${out}."
+    return 1
+  fi
+
+  local flash
+  flash=$(jq -R -r --argjson alerts "${alerts}" '
+    fromjson? | select(.type == "RX.DIRECTED") | .params
+    | select(.TO as $to | $alerts | index($to)) | .TO' "${raw}" | head -1)
+  if [[ -n "${flash}" ]]; then
+    notify-send -u critical --app-name="EmComm Tools" "${SRC_NAME}" \
+      "${flash} traffic received. Read it now: ${msgs}"
+  fi
+
+  et-log "net-rx: ${SRC_NAME}: ${count} messages saved in ${out}"
+  notify_user "Received ${count} messages from ${heard} stations. Saved in ${out}"
+  xdg-open "${msgs}" > /dev/null 2>&1 &
+}
+
 #########
 # Session
 #########
@@ -365,8 +504,16 @@ run_session() {
   windows=$(cat)
   marker=$(mktemp)
 
-  fldigi_start
-  [[ "${SRC_CAPTURE}" = "text" ]] && fldigi_text_start
+  case ${SRC_APP} in
+    fldigi)
+      fldigi_start
+      [[ "${SRC_CAPTURE}" = "text" ]] && fldigi_text_start
+      ;;
+    js8call)
+      js8_start
+      js8_capture_start
+      ;;
+  esac
 
   while read -r start end hz; do
     [[ $(date -u +%s) -ge ${end} ]] && continue
@@ -376,12 +523,11 @@ run_session() {
     sleep_until ${end}
   done <<< "${windows}"
 
-  if [[ "${SRC_CAPTURE}" = "text" ]]; then
-    fldigi_text_stop
-    collect_text
-  else
-    collect_files "${marker}"
-  fi
+  case ${SRC_CAPTURE} in
+    text)     fldigi_text_stop; collect_text ;;
+    files)    collect_files "${marker}" ;;
+    messages) js8_capture_stop; collect_messages ;;
+  esac
   rm -f "${marker}"
 }
 

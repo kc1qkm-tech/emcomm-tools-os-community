@@ -44,11 +44,14 @@ AmRRON Actual key. For a rebroadcast on another frequency, run
 | Thursday | 0130 | GN  |  7.107    | USB        | WL2K  | VARA HF P2P        | 
 | Thursday | 0200 | GN  |  7.077    | USB        | RTTY  | 45.45 baud         | 
 
-To receive the RTTY window without setting up fldigi, open
-**Receive GhostNet RTTY** from the applications menu on Thursday evening
-(North America) and leave the radio on. Transmit is disabled. The text is
-saved to `~/Desktop/GhostNet/<date>/`. GhostNet's Thursday night times are
-Friday in UTC.
+To receive GhostNet without setting up JS8Call or fldigi, open
+**Receive GhostNet JS8** (0100Z) or **Receive GhostNet RTTY** (0200Z) from
+the applications menu on Thursday evening (North America) and leave the
+radio on. Transmit is disabled. JS8 messages to @GHOSTNET and @GSTFLASH and
+RTTY text are saved to `~/Desktop/GhostNet/<date>/`. @GSTFLASH traffic
+raises an urgent notification. GhostNet's Thursday night times are Friday
+in UTC. The Saturday JS8 data bridges are `ghostnet-na-eur-js8` and
+`ghostnet-na-aus-js8` (run `et-net-rx receive <source>`).
 
 ## Receive-only sources
 
