@@ -29,6 +29,13 @@ The following shorthand is used:
 | Monday   | 2020 | AIB |  7.110    | USB        | flmsg | MFSK-32; 900 on wf | 
 | Monday   | 2030 | AIB |  7.110    | USB        | flamp | MFSK-32; 900 on wf |
 
+To receive the AIB without setting up fldigi, flmsg or flamp, open
+**Receive AmRRON AIB** from the applications menu on Monday before 2000 UTC
+and leave the radio on. Transmit is disabled. The brief is saved to
+`~/Desktop/AIB/<date>/` and its PGP signature is checked against the
+AmRRON Actual key. For a rebroadcast on another frequency, run
+`et-aib listen <MHz> <minutes>`.
+
 ### Thursday
 
 | Day      | UTC  | Net | Frequency | Modulation | Mode  | Details            |

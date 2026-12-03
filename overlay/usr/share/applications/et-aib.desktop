@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Name=Receive AmRRON AIB
+Comment=Receive and verify the Monday AmRRON Intelligence Brief (receive only)
+Exec=/opt/emcomm-tools/bin/et-aib receive
+Icon=fldigi
+Terminal=false
+X-MultipleArgs=false
+Type=Application
+Categories=HamRadio;
+StartupNotify=false
