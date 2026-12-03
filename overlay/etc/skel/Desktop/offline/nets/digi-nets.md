@@ -43,3 +43,16 @@ AmRRON Actual key. For a rebroadcast on another frequency, run
 | Thursday | 0100 | GN  |  7.107    | USB        | JS8   |                    | 
 | Thursday | 0130 | GN  |  7.107    | USB        | WL2K  | VARA HF P2P        | 
 | Thursday | 0200 | GN  |  7.077    | USB        | RTTY  | 45.45 baud         | 
+
+To receive the RTTY window without setting up fldigi, open
+**Receive GhostNet RTTY** from the applications menu on Thursday evening
+(North America) and leave the radio on. Transmit is disabled. The text is
+saved to `~/Desktop/GhostNet/<date>/`. GhostNet's Thursday night times are
+Friday in UTC.
+
+## Receive-only sources
+
+The menu entries above run `et-net-rx`. To see every source, run
+`et-net-rx list`. To add your own, copy a file from
+`/opt/emcomm-tools/conf/net-rx.d/` to `~/.config/emcomm-tools/net-rx.d/`
+and edit it.

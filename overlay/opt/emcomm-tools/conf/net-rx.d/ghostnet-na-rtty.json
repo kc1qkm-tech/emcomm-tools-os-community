@@ -1,0 +1,26 @@
+{
+  "name": "GhostNet North America RTTY",
+  "app": "fldigi",
+  "schedule": "Thursday nights, Fridays 0200-0230Z",
+  "day": 5,
+  "windows": [
+    { "start": "01:55", "end": "02:35", "freq": 7077000 }
+  ],
+  "rig_mode": "PKTUSB",
+  "fldigi": {
+    "modem": "RTTY",
+    "carrier": 1500,
+    "rsid": false,
+    "afc": true,
+    "squelch": true,
+    "conf": {
+      "RTTYBAUD": "0",
+      "RTTYSHIFT": "3",
+      "RTTYREVERSE": "0"
+    }
+  },
+  "capture": "text",
+  "verify": { "type": "none" },
+  "folder": "GhostNet",
+  "missed": "Try again next Thursday night."
+}

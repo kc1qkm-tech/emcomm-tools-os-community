@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Name=Receive GhostNet RTTY
+Comment=Receive the Thursday night GhostNet North America RTTY window (receive only)
+Exec=/opt/emcomm-tools/bin/et-net-rx receive ghostnet-na-rtty
+Icon=fldigi
+Terminal=false
+X-MultipleArgs=false
+Type=Application
+Categories=HamRadio;
+StartupNotify=false

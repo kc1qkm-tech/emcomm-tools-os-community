@@ -1,0 +1,475 @@
+#!/bin/bash
+#
+# Author  : to_debian
+# Date    : 3 December 2026
+# Purpose : Receive-only capture of scheduled HF broadcasts and nets
+#
+# Each source is a JSON file in /opt/emcomm-tools/conf/net-rx.d/ or
+# ~/.config/emcomm-tools/net-rx.d/ (a user file overrides a system file with
+# the same name). A source names the app, the UTC day and time windows, the
+# frequencies, the modem and how results are captured and checked.
+#
+# Supported apps    : fldigi
+# Supported capture : files (flmsg/flamp), text (received text)
+# Supported verify  : pgp, none
+#
+# Preconditions
+# 1. Radio with CAT control (rigctld) and audio interface connected
+# 2. Callsign set with et-user
+#
+# Postconditions
+# 1. App running with transmit disabled, using its own copy of the config
+# 2. Results saved to ~/Desktop/<folder>/<date>/
+# 3. User notified with the result
+
+SYS_SRC_DIR="/opt/emcomm-tools/conf/net-rx.d"
+USER_SRC_DIR="${HOME}/.config/emcomm-tools/net-rx.d"
+RX_DATA_DIR="${HOME}/.local/share/emcomm-tools/net-rx"
+FLDIGI_RX_CONF_DIR="${RX_DATA_DIR}/fldigi"
+FLDIGI_RPC="http://127.0.0.1:7362/RPC2"
+NBEMS_DIR="${HOME}/.nbems"
+POLL_SECONDS=5
+
+DAY_NAMES=(x Monday Tuesday Wednesday Thursday Friday Saturday Sunday)
+
+usage() {
+  echo "usage: $(basename $0) <command>"
+  echo "  list                              - List receive sources"
+  echo "  receive <source>                  - Receive the next scheduled window today (waits if early)"
+  echo "  listen <source> <MHz> <minutes>   - Receive now on a frequency (e.g. a rebroadcast)"
+  echo "  verify <source> <file>            - Check the signature of a received file"
+  echo "  read <source> <file>              - Write a plain text copy of a received file"
+}
+
+notify_user() {
+  notify-send -t 10000 --app-name="EmComm Tools" "${SRC_NAME:-Net receive}" "$1"
+}
+
+fail() {
+  et-log "net-rx: $1"
+  notify_user "$1"
+  exit 1
+}
+
+########
+# Source
+########
+
+source_file() {
+  for dir in "${USER_SRC_DIR}" "${SYS_SRC_DIR}"; do
+    [[ -f "${dir}/$1.json" ]] && { echo "${dir}/$1.json"; return 0; }
+  done
+  return 1
+}
+
+# Read a value from the loaded source.
+sj() {
+  jq -r "$1 // empty" "${SRC}"
+}
+
+load_source() {
+  [[ "$1" =~ ^[a-z0-9-]+$ ]] || fail "Invalid source name '$1'."
+  SRC=$(source_file "$1") || fail "Unknown source '$1'. Run: et-net-rx list"
+  jq -e . "${SRC}" > /dev/null 2>&1 || fail "Source file ${SRC} is not valid JSON."
+
+  SRC_ID=$1
+  SRC_NAME=$(sj .name)
+  SRC_APP=$(sj .app)
+  SRC_CAPTURE=$(sj .capture)
+  SRC_FOLDER=$(sj .folder)
+  SRC_MISSED=$(sj .missed)
+  [[ -z "${SRC_FOLDER}" ]] && SRC_FOLDER=${SRC_ID}
+
+  case ${SRC_APP} in
+    fldigi) ;;
+    *) fail "${SRC_NAME}: app '${SRC_APP}' is not supported yet." ;;
+  esac
+  case ${SRC_CAPTURE} in
+    files|text) ;;
+    *) fail "${SRC_NAME}: capture '${SRC_CAPTURE}' is not supported." ;;
+  esac
+}
+
+expand_home() {
+  echo "${1/#\~/${HOME}}"
+}
+
+#################
+# fldigi adapter
+#################
+
+# Call a fldigi XML-RPC method. Remaining args are pre-formatted <param> values.
+rpc() {
+  local method=$1; shift
+  local params=""
+  for p in "$@"; do params+="<param><value>${p}</value></param>"; done
+  local out
+  out=$(curl -s --max-time 5 -H "Content-Type: text/xml" --data \
+    "<?xml version=\"1.0\"?><methodCall><methodName>${method}</methodName><params>${params}</params></methodCall>" \
+    "${FLDIGI_RPC}") || return 1
+  [[ "${out}" == *"<fault>"* ]] && { et-log "net-rx: fldigi ${method} fault: ${out}"; return 1; }
+  echo "${out}"
+}
+
+rpc_bool() {
+  [[ "$1" = "true" ]] && echo "<boolean>1</boolean>" || echo "<boolean>0</boolean>"
+}
+
+fldigi_wait() {
+  for i in $(seq 1 60); do
+    rpc fldigi.version > /dev/null && return 0
+    sleep 1
+  done
+  return 1
+}
+
+# Start fldigi (flmsg and flamp start with it) receive-only, with its own copy
+# of the user's config so source settings never change normal fldigi use.
+fldigi_start() {
+  /opt/emcomm-tools/bin/et-kill-all
+  /opt/emcomm-tools/bin/et-fldigi update-config || fail "fldigi setup failed. Check the radio, audio interface and callsign."
+
+  rm -rf "${FLDIGI_RX_CONF_DIR}"
+  mkdir -p "${RX_DATA_DIR}"
+  cp -r "${HOME}/.fldigi" "${FLDIGI_RX_CONF_DIR}"
+
+  local conf="${FLDIGI_RX_CONF_DIR}/fldigi_def.xml"
+  while IFS=$'\t' read -r key value; do
+    [[ "${key}" =~ ^[A-Z0-9_]+$ && "${value}" =~ ^[A-Za-z0-9._-]*$ ]] || continue
+    sed -i "s|^<${key}>.*|<${key}>${value}</${key}>|" "${conf}"
+  done < <(jq -r '.fldigi.conf // {} | to_entries[] | "\(.key)\t\(.value)"' "${SRC}")
+
+  # Block transmit requests from flmsg, flamp and other XML-RPC clients.
+  /usr/local/bin/fldigi --config-dir "${FLDIGI_RX_CONF_DIR}" \
+    --xmlrpc-deny 'main\.(tx|tune|run_macro)' > /dev/null 2>&1 &
+
+  fldigi_wait || fail "fldigi did not start."
+
+  local modem carrier
+  modem=$(sj .fldigi.modem)
+  carrier=$(sj .fldigi.carrier)
+
+  rpc main.rx_only > /dev/null || fail "Could not disable transmit in fldigi."
+  rpc modem.set_by_name "<string>${modem}</string>" > /dev/null || fail "Could not set fldigi to ${modem}."
+  rpc modem.set_carrier "<i4>${carrier}</i4>" > /dev/null || fail "Could not set the ${carrier} Hz carrier."
+  rpc main.set_rsid "$(rpc_bool "$(sj .fldigi.rsid)")" > /dev/null
+  rpc main.set_afc "$(rpc_bool "$(sj .fldigi.afc)")" > /dev/null
+  rpc main.set_squelch "$(rpc_bool "$(sj .fldigi.squelch)")" > /dev/null
+  et-log "net-rx: fldigi ready, ${modem} at ${carrier} Hz, transmit disabled"
+}
+
+# Poll received text in the background.
+fldigi_text_start() {
+  RAW_TEXT=$(mktemp)
+  rpc rx.get_data > /dev/null    # discard text received before the window
+  (
+    while true; do
+      sleep ${POLL_SECONDS}
+      rpc rx.get_data | tr -d '\r\n' \
+        | sed -n 's|.*<base64>\([^<]*\)</base64>.*|\1|p' \
+        | base64 -d >> "${RAW_TEXT}" 2>/dev/null
+    done
+  ) &
+  TEXT_PID=$!
+}
+
+fldigi_text_stop() {
+  kill ${TEXT_PID} 2>/dev/null
+  rpc rx.get_data | tr -d '\r\n' \
+    | sed -n 's|.*<base64>\([^<]*\)</base64>.*|\1|p' \
+    | base64 -d >> "${RAW_TEXT}" 2>/dev/null
+}
+
+#######
+# Radio
+#######
+
+tune() {
+  local hz=$1 mode
+  mode=$(sj .rig_mode); [[ -z "${mode}" ]] && mode=PKTUSB
+  et-log "net-rx: tuning radio to ${hz} Hz ${mode}"
+  rigctl -m 2 F "${hz}" || fail "Could not tune the radio. Is it on and connected?"
+  rigctl -m 2 M "${mode}" 3000 || et-log "net-rx: could not set ${mode} 3000 Hz; check the radio mode"
+}
+
+mhz() {
+  awk -v h="$1" 'BEGIN { printf "%.3f", h / 1000000 }'
+}
+
+#########
+# Verify
+#########
+
+# Prints GOOD, BAD, UNSIGNED, NOKEY or NONE.
+verify_file() {
+  local file=$1
+  case $(sj .verify.type) in
+    pgp) verify_pgp "${file}" ;;
+    *)   echo NONE ;;
+  esac
+}
+
+verify_pgp() {
+  local file=$1 key fpr status
+  grep -q "BEGIN PGP SIGNED MESSAGE" "${file}" || { echo UNSIGNED; return; }
+  key=$(expand_home "$(sj .verify.key)")
+  [[ -e "${key}" ]] || { echo NOKEY; return; }
+  fpr=$(gpg --show-keys --with-colons "${key}" 2>/dev/null | awk -F: '/^fpr/ {print $10; exit}')
+  [[ -n "${fpr}" ]] || { echo NOKEY; return; }
+  gpg --list-keys "${fpr}" > /dev/null 2>&1 || gpg --import "${key}" > /dev/null 2>&1
+  status=$(gpg --status-fd 1 --verify "${file}" 2>/dev/null)
+  # The primary key fingerprint is the last field of VALIDSIG.
+  if echo "${status}" | grep -q "^\[GNUPG:\] VALIDSIG .* ${fpr}$"; then
+    echo GOOD
+  else
+    echo BAD
+  fi
+}
+
+verify_message() {
+  local signer; signer=$(sj .verify.signer)
+  case $1 in
+    GOOD)     echo "Received and verified: signed by ${signer}." ;;
+    BAD)      echo "Received but the signature did NOT verify. It may be damaged or not authentic." ;;
+    UNSIGNED) echo "Received with no signature. Authenticity not checked." ;;
+    NOKEY)    echo "Received. Public key not found, signature not checked." ;;
+    *)        echo "Received." ;;
+  esac
+}
+
+########
+# Reader
+########
+
+# Plain text copy of a received file, by source reader type.
+read_file() {
+  case $(sj .reader) in
+    amrron-form)
+      # AmRRON blank form: L04 is the ID, L05 the title, L06 the body.
+      awk -F, '
+        /^L04,/ { sub(/^L04,/, ""); id = $0 }
+        /^L05,/ { sub(/^L05,/, ""); title = $0 }
+        /^L06,/ { sub(/^L06,/, ""); body = $0 }
+        END {
+          gsub(/\\n/, "\n", body)
+          print title; print id; print ""; print body
+        }' "$1"
+      ;;
+    *)
+      cat "$1"
+      ;;
+  esac
+}
+
+# Keep lines that are mostly readable; RTTY prints noise when no one is sending.
+clean_text() {
+  tr -d '\r' < "$1" | awk '
+    {
+      n = length($0)
+      if (n < 3) next
+      line = $0
+      good = gsub(/[A-Za-z0-9 .,:;\/?!()@#=+'"'"'"-]/, "", line)
+      if (good / n >= 0.8) print $0
+    }'
+}
+
+#########
+# Collect
+#########
+
+out_dir() {
+  local dir="${HOME}/Desktop/${SRC_FOLDER}/$(date -u +%Y-%m-%d)"
+  mkdir -p "${dir}"
+  echo "${dir}"
+}
+
+collect_files() {
+  local marker=$1 out pattern
+  out=$(out_dir)
+  pattern=$(sj .pattern); [[ -z "${pattern}" ]] && pattern='*'
+
+  local best="" best_status="" seen=""
+  while IFS= read -r -d '' f; do
+    local sum; sum=$(sha256sum "${f}" | cut -d' ' -f1)
+    [[ "${seen}" == *"${sum}"* ]] && continue
+    seen+=" ${sum}"
+
+    # The same file name can arrive twice with different content (fades).
+    local name dest n=2
+    name=$(basename "${f}")
+    dest="${out}/${name}"
+    while [[ -e "${dest}" ]]; do dest="${out}/${name%.*}-${n}.${name##*.}"; n=$((n + 1)); done
+    cp "${f}" "${dest}"
+
+    local status; status=$(verify_file "${dest}")
+    et-log "net-rx: received ${name} (${status})"
+
+    if [[ -z "${best}" || ( "${status}" = "GOOD" && "${best_status}" != "GOOD" ) ]]; then
+      best="${dest}"; best_status=${status}
+    fi
+  done < <(find "${NBEMS_DIR}" "${FLDIGI_RX_CONF_DIR}" -type f -name "${pattern}" \
+             -newer "${marker}" -print0 2>/dev/null)
+
+  if [[ -z "${best}" ]]; then
+    rmdir "${out}" 2>/dev/null
+    notify_user "Nothing received. ${SRC_MISSED}"
+    return 1
+  fi
+
+  read_file "${best}" > "${best%.*}.txt"
+
+  local msg; msg="$(verify_message "${best_status}") Saved in ${out}"
+  et-log "net-rx: ${SRC_NAME}: ${msg}"
+  notify_user "${msg}"
+  xdg-open "${best%.*}.txt" > /dev/null 2>&1 &
+}
+
+collect_text() {
+  local out stamp clean
+  if [[ ! -s "${RAW_TEXT}" ]]; then
+    rm -f "${RAW_TEXT}"
+    notify_user "Nothing received. ${SRC_MISSED}"
+    return 1
+  fi
+
+  out=$(out_dir)
+  stamp=$(date -u +%H%MZ)
+  cp "${RAW_TEXT}" "${out}/${SRC_ID}-${stamp}-raw.txt"
+  rm -f "${RAW_TEXT}"
+  clean="${out}/${SRC_ID}-${stamp}.txt"
+  clean_text "${out}/${SRC_ID}-${stamp}-raw.txt" > "${clean}"
+
+  local lines; lines=$(wc -l < "${clean}")
+  if [[ ${lines} -eq 0 ]]; then
+    notify_user "Only noise received. Raw copy saved in ${out}. ${SRC_MISSED}"
+    return 1
+  fi
+
+  et-log "net-rx: ${SRC_NAME}: ${lines} lines saved in ${out}"
+  notify_user "Received ${lines} lines of text. Saved in ${out}"
+  xdg-open "${clean}" > /dev/null 2>&1 &
+}
+
+#########
+# Session
+#########
+
+sleep_until() {
+  local now; now=$(date -u +%s)
+  [[ $1 -gt ${now} ]] && sleep $(( $1 - now ))
+}
+
+# Run one session over "start end hz" lines (epoch seconds) on stdin.
+run_session() {
+  local windows marker
+  windows=$(cat)
+  marker=$(mktemp)
+
+  fldigi_start
+  [[ "${SRC_CAPTURE}" = "text" ]] && fldigi_text_start
+
+  while read -r start end hz; do
+    [[ $(date -u +%s) -ge ${end} ]] && continue
+    sleep_until ${start}
+    tune ${hz}
+    notify_user "Listening on $(mhz ${hz}) MHz. Leave the radio on."
+    sleep_until ${end}
+  done <<< "${windows}"
+
+  if [[ "${SRC_CAPTURE}" = "text" ]]; then
+    fldigi_text_stop
+    collect_text
+  else
+    collect_files "${marker}"
+  fi
+  rm -f "${marker}"
+}
+
+receive() {
+  local day; day=$(sj .day)
+  local first; first=$(jq -r '.windows[0].start' "${SRC}")
+
+  local schedule; schedule=$(sj .schedule)
+  [[ -z "${schedule}" ]] && schedule="${DAY_NAMES[${day}]}s from ${first/:/}Z"
+
+  [[ $(date -u +%u) -eq ${day} ]] || \
+    fail "Sent ${schedule}. Run this again then."
+
+  local windows last_end
+  windows=$(jq -r '.windows[] | "\(.start) \(.end) \(.freq)"' "${SRC}" \
+    | while read -r s e f; do
+        echo "$(date -u -d "today ${s}" +%s) $(date -u -d "today ${e}" +%s) ${f}"
+      done)
+  last_end=$(echo "${windows}" | tail -1 | cut -d' ' -f2)
+
+  [[ $(date -u +%s) -ge ${last_end} ]] && fail "Today's window is over. ${SRC_MISSED}"
+
+  local start; start=$(echo "${windows}" | head -1 | cut -d' ' -f1)
+  if [[ $(date -u +%s) -lt ${start} ]]; then
+    notify_user "Waiting. Listening starts at ${first/:/}Z."
+    sleep_until ${start}
+  fi
+
+  echo "${windows}" | run_session
+}
+
+listen() {
+  local hz minutes=$2 now
+  hz=$(awk -v m="$1" 'BEGIN { printf "%d", m * 1000000 + 0.5 }')
+  [[ ${hz} -gt 0 && ${minutes} =~ ^[0-9]+$ ]] || { usage; exit 1; }
+  now=$(date -u +%s)
+  echo "${now} $(( now + minutes * 60 )) ${hz}" | run_session
+}
+
+list() {
+  local seen=""
+  for dir in "${USER_SRC_DIR}" "${SYS_SRC_DIR}"; do
+    for f in "${dir}"/*.json; do
+      [[ -f "${f}" ]] || continue
+      local id; id=$(basename "${f}" .json)
+      [[ " ${seen} " == *" ${id} "* ]] && continue
+      seen+=" ${id}"
+      jq -r --arg id "${id}" --argjson names '["","Mon","Tue","Wed","Thu","Fri","Sat","Sun"]' \
+        '"\($id)\t\(.name) (\($names[.day]) \(.windows[0].start)Z, \(.app))"' "${f}"
+    done
+  done | awk -F'\t' '{ printf "%-20s %s\n", $1, $2 }'
+}
+
+# Keep the computer awake while receiving.
+inhibit() {
+  export ET_NET_RX_INHIBITED=1
+  exec systemd-inhibit --what=sleep:idle --who="EmComm Tools" \
+    --why="Receiving ${SRC_NAME}" "$0" "$@"
+}
+
+case $1 in
+  list)
+    list
+    ;;
+  receive)
+    [[ $# -eq 2 ]] || { usage; exit 1; }
+    load_source "$2"
+    [[ -z "${ET_NET_RX_INHIBITED}" ]] && inhibit "$@"
+    receive
+    ;;
+  listen)
+    [[ $# -eq 4 ]] || { usage; exit 1; }
+    load_source "$2"
+    [[ -z "${ET_NET_RX_INHIBITED}" ]] && inhibit "$@"
+    listen "$3" "$4"
+    ;;
+  verify)
+    [[ $# -eq 3 && -f "$3" ]] || { usage; exit 1; }
+    load_source "$2"
+    verify_file "$3"
+    ;;
+  read)
+    [[ $# -eq 3 && -f "$3" ]] || { usage; exit 1; }
+    load_source "$2"
+    read_file "$3"
+    ;;
+  *)
+    usage
+    exit 1
+    ;;
+esac

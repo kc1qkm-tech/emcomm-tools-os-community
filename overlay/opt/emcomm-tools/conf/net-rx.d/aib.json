@@ -1,0 +1,28 @@
+{
+  "name": "AmRRON Intelligence Brief",
+  "app": "fldigi",
+  "schedule": "Mondays 2000-2040Z",
+  "day": 1,
+  "windows": [
+    { "start": "19:55", "end": "20:15", "freq": 14110000 },
+    { "start": "20:15", "end": "20:40", "freq": 7110000 }
+  ],
+  "rig_mode": "PKTUSB",
+  "fldigi": {
+    "modem": "MFSK32",
+    "carrier": 900,
+    "rsid": false,
+    "afc": true,
+    "squelch": false
+  },
+  "capture": "files",
+  "pattern": "*.k2s",
+  "verify": {
+    "type": "pgp",
+    "key": "~/Desktop/offline/nets/amrron/AmRRON_Actual_ECC_PUBLIC.asc",
+    "signer": "AmRRON Actual"
+  },
+  "reader": "amrron-form",
+  "folder": "AIB",
+  "missed": "Listen for a rebroadcast on a regional net."
+}

@@ -2,7 +2,7 @@
 # Author  : William McKeehan
 # Author  : Gaston Gonzalez
 # Date    : 18 November 2025
-# Updated : 14 March 2026
+# Updated : 3 December 2026
 # Purpose : Builds and installs flamp
 set -e
 trap 'last_command=$current_command; current_command=$BASH_COMMAND' DEBUG
@@ -47,3 +47,6 @@ sed -i 's|^Exec.*|Exec=/opt/emcomm-tools/bin/et-flamp start|' /opt/flamp/share/a
 stow -v -d /opt ${APP} -t /usr/local
 
 cd ${CWD_DIR}
+
+# One-click, receive-only net launchers (et-net-rx: AmRRON AIB, GhostNet RTTY)
+cp -v ../overlay/usr/share/applications/et-net-rx-*.desktop /usr/share/applications/

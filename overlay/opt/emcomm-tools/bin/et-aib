@@ -2,41 +2,12 @@
 #
 # Author  : to_debian
 # Date    : 3 December 2026
-# Purpose : Receive-only capture of the weekly AmRRON Intelligence Brief (AIB)
+# Purpose : Shortcut for receiving the AmRRON Intelligence Brief (AIB)
 #
-# The AIB is sent every Monday as a custom FLMSG .k2s file using MFSK-32 at
-# 900 Hz on the waterfall:
-#
-#   2000Z FLMSG 14.110 USB
-#   2010Z FLAMP 14.110 USB
-#   2020Z FLMSG  7.110 USB
-#   2030Z FLAMP  7.110 USB
-#
-# Preconditions
-# 1. Radio with CAT control (rigctld) and audio interface connected
-# 2. Callsign set with et-user
-#
-# Postconditions
-# 1. fldigi, flmsg and flamp running with transmit disabled
-# 2. Received AIB files copied to ~/Desktop/AIB/<date>/
-# 3. PGP signature checked against the AmRRON Actual public key
-# 4. User notified with the result
+# Runs et-net-rx with the 'aib' source. See
+# /opt/emcomm-tools/conf/net-rx.d/aib.json for the schedule and settings.
 
-FLDIGI_RPC="http://127.0.0.1:7362/RPC2"
-NBEMS_DIR="${HOME}/.nbems"
-AIB_DIR="${HOME}/Desktop/AIB"
-AMRRON_KEY="${HOME}/Desktop/offline/nets/amrron/AmRRON_Actual_ECC_PUBLIC.asc"
-
-AIB_MODEM="MFSK32"
-AIB_CARRIER=900
-
-# Schedule in UTC (HH:MM). Listening starts early and ends after the last send.
-AIB_DAY=1              # Monday (date +%u)
-AIB_START="19:55"
-AIB_RETUNE="20:15"
-AIB_END="20:40"
-AIB_FREQ_1=14110000
-AIB_FREQ_2=7110000
+NET_RX=/opt/emcomm-tools/bin/et-net-rx
 
 usage() {
   echo "usage: $(basename $0) <command>"
@@ -46,219 +17,18 @@ usage() {
   echo "  read <file>             - Write a plain text copy of an AIB .k2s file"
 }
 
-notify_user() {
-  notify-send -t 10000 --app-name="EmComm Tools" "AmRRON AIB" "$1"
-}
-
-fail() {
-  et-log "AIB: $1"
-  notify_user "$1"
-  exit 1
-}
-
-# Call a fldigi XML-RPC method. Remaining args are pre-formatted <param> values.
-rpc() {
-  local method=$1; shift
-  local params=""
-  for p in "$@"; do params+="<param><value>${p}</value></param>"; done
-  local out
-  out=$(curl -s --max-time 5 -H "Content-Type: text/xml" --data \
-    "<?xml version=\"1.0\"?><methodCall><methodName>${method}</methodName><params>${params}</params></methodCall>" \
-    "${FLDIGI_RPC}") || return 1
-  [[ "${out}" == *"<fault>"* ]] && { et-log "AIB: fldigi ${method} fault: ${out}"; return 1; }
-  echo "${out}"
-}
-
-wait_for_fldigi() {
-  for i in $(seq 1 60); do
-    rpc fldigi.version > /dev/null && return 0
-    sleep 1
-  done
-  return 1
-}
-
-tune() {
-  et-log "AIB: tuning radio to $1 Hz DATA-USB"
-  rigctl -m 2 F "$1" || fail "Could not tune the radio. Is it on and connected?"
-  rigctl -m 2 M PKTUSB 3000 || et-log "AIB: could not set DATA-USB 3000 Hz; check the radio mode"
-}
-
-# Start fldigi (flmsg and flamp start with it) in receive-only mode.
-start_fldigi() {
-  /opt/emcomm-tools/bin/et-kill-all
-  /opt/emcomm-tools/bin/et-fldigi update-config || fail "fldigi setup failed. Check the radio, audio interface and callsign."
-
-  # Block transmit requests from flmsg, flamp and other XML-RPC clients.
-  /usr/local/bin/fldigi --xmlrpc-deny 'main\.(tx|tune|run_macro)' > /dev/null 2>&1 &
-
-  wait_for_fldigi || fail "fldigi did not start."
-
-  rpc main.rx_only > /dev/null || fail "Could not disable transmit in fldigi."
-  rpc modem.set_by_name "<string>${AIB_MODEM}</string>" > /dev/null || fail "Could not set fldigi to ${AIB_MODEM}."
-  rpc modem.set_carrier "<i4>${AIB_CARRIER}</i4>" > /dev/null || fail "Could not set the ${AIB_CARRIER} Hz carrier."
-  # Fixed mode: do not let other stations' RSID move fldigi off the AIB.
-  rpc main.set_rsid "<boolean>0</boolean>" > /dev/null
-  rpc main.set_afc "<boolean>1</boolean>" > /dev/null
-  et-log "AIB: fldigi ready, ${AIB_MODEM} at ${AIB_CARRIER} Hz, transmit disabled"
-}
-
-sleep_until() {
-  local now; now=$(date -u +%s)
-  [[ $1 -gt ${now} ]] && sleep $(( $1 - now ))
-}
-
-# Import the AmRRON Actual key once and print its fingerprint.
-amrron_fpr() {
-  [[ -e "${AMRRON_KEY}" ]] || return 1
-  local fpr
-  fpr=$(gpg --show-keys --with-colons "${AMRRON_KEY}" 2>/dev/null | awk -F: '/^fpr/ {print $10; exit}')
-  [[ -n "${fpr}" ]] || return 1
-  gpg --list-keys "${fpr}" > /dev/null 2>&1 || gpg --import "${AMRRON_KEY}" > /dev/null 2>&1
-  echo "${fpr}"
-}
-
-# Prints GOOD, BAD, UNSIGNED or NOKEY.
-verify() {
-  local file=$1
-  grep -q "BEGIN PGP SIGNED MESSAGE" "${file}" || { echo UNSIGNED; return; }
-  local fpr; fpr=$(amrron_fpr) || { echo NOKEY; return; }
-  local status; status=$(gpg --status-fd 1 --verify "${file}" 2>/dev/null)
-  # The primary key fingerprint is the last field of VALIDSIG.
-  if echo "${status}" | grep -q "^\[GNUPG:\] VALIDSIG .* ${fpr}$"; then
-    echo GOOD
-  else
-    echo BAD
-  fi
-}
-
-# Plain text copy of the form fields: L05 is the title, L06 the brief.
-to_text() {
-  awk -F, '
-    /^L05,/ { sub(/^L05,/, ""); title = $0 }
-    /^L04,/ { sub(/^L04,/, ""); id = $0 }
-    /^L06,/ { sub(/^L06,/, ""); body = $0 }
-    END {
-      gsub(/\\n/, "\n", body)
-      print title; print id; print ""; print body
-    }' "$1"
-}
-
-# Copy .k2s files received since the marker and report the best result.
-collect() {
-  local marker=$1
-  local out="${AIB_DIR}/$(date -u +%Y-%m-%d)"
-  mkdir -p "${out}"
-
-  local best="" best_status="" seen=""
-  while IFS= read -r -d '' f; do
-    local sum; sum=$(sha256sum "${f}" | cut -d' ' -f1)
-    [[ "${seen}" == *"${sum}"* ]] && continue
-    seen+=" ${sum}"
-
-    # The same file name can arrive twice with different content (fades).
-    local dest="${out}/$(basename "${f}")" n=2
-    while [[ -e "${dest}" ]]; do dest="${out}/$(basename "${f}" .k2s)-${n}.k2s"; n=$((n + 1)); done
-    cp "${f}" "${dest}"
-
-    local status; status=$(verify "${dest}")
-    et-log "AIB: received $(basename "${dest}") signature ${status}"
-
-    if [[ -z "${best}" || ( "${status}" = "GOOD" && "${best_status}" != "GOOD" ) ]]; then
-      best="${dest}"; best_status=${status}
-    fi
-  done < <(find "${NBEMS_DIR}" -type f -name '*.k2s' -newer "${marker}" -print0 2>/dev/null)
-
-  if [[ -z "${best}" ]]; then
-    rmdir "${out}" 2>/dev/null
-    notify_user "No AIB received. Check the band, or listen for a rebroadcast on a regional net."
-    return 1
-  fi
-
-  to_text "${best}" > "${best%.k2s}.txt"
-
-  case ${best_status} in
-    GOOD)     msg="AIB received and verified: signed by AmRRON Actual." ;;
-    BAD)      msg="AIB received but the signature did NOT verify. It may be damaged or not authentic." ;;
-    UNSIGNED) msg="AIB received with no PGP signature. Authenticity not checked." ;;
-    NOKEY)    msg="AIB received. AmRRON public key not found, signature not checked." ;;
-  esac
-  et-log "AIB: ${msg} Saved in ${out}"
-  notify_user "${msg} Saved in ${out}"
-  xdg-open "${best%.k2s}.txt" > /dev/null 2>&1 &
-}
-
-receive() {
-  [[ $(date -u +%u) -eq ${AIB_DAY} ]] || fail "The AIB is sent Mondays at 2000Z. Run this again on Monday."
-
-  local start retune end now
-  start=$(date -u -d "today ${AIB_START}" +%s)
-  retune=$(date -u -d "today ${AIB_RETUNE}" +%s)
-  end=$(date -u -d "today ${AIB_END}" +%s)
-  now=$(date -u +%s)
-
-  [[ ${now} -ge ${end} ]] && fail "Today's AIB is over. Listen for a rebroadcast on a regional net."
-
-  if [[ ${now} -lt ${start} ]]; then
-    notify_user "Waiting for the AIB. Listening starts at ${AIB_START}Z."
-    sleep_until ${start}
-  fi
-
-  local marker; marker=$(mktemp)
-  start_fldigi
-
-  if [[ $(date -u +%s) -lt ${retune} ]]; then
-    tune ${AIB_FREQ_1}
-    notify_user "Listening on 14.110 (20 m). Leave the radio on."
-    sleep_until ${retune}
-  fi
-
-  tune ${AIB_FREQ_2}
-  notify_user "Listening on 7.110 (40 m). Leave the radio on."
-  sleep_until ${end}
-
-  collect "${marker}"
-  rm -f "${marker}"
-}
-
-listen() {
-  local hz minutes=$2
-  hz=$(awk -v m="$1" 'BEGIN { printf "%d", m * 1000000 + 0.5 }')
-  [[ ${hz} -gt 0 && ${minutes} =~ ^[0-9]+$ ]] || { usage; exit 1; }
-
-  local marker; marker=$(mktemp)
-  start_fldigi
-  tune ${hz}
-  notify_user "Listening on $1 MHz for ${minutes} minutes. Leave the radio on."
-  sleep $(( minutes * 60 ))
-
-  collect "${marker}"
-  rm -f "${marker}"
-}
-
-# Keep the computer awake while receiving.
-inhibit() {
-  export ET_AIB_INHIBITED=1
-  exec systemd-inhibit --what=sleep:idle --who="EmComm Tools" \
-    --why="Receiving the AmRRON AIB" "$0" "$@"
-}
-
 case $1 in
   receive)
-    [[ -z "${ET_AIB_INHIBITED}" ]] && inhibit "$@"
-    receive
+    [[ $# -eq 1 ]] || { usage; exit 1; }
+    exec ${NET_RX} receive aib
     ;;
   listen)
     [[ $# -eq 3 ]] || { usage; exit 1; }
-    [[ -z "${ET_AIB_INHIBITED}" ]] && inhibit "$@"
-    listen "$2" "$3"
+    exec ${NET_RX} listen aib "$2" "$3"
     ;;
-  verify)
-    [[ $# -eq 2 && -f "$2" ]] || { usage; exit 1; }
-    verify "$2"
-    ;;
-  read)
-    [[ $# -eq 2 && -f "$2" ]] || { usage; exit 1; }
-    to_text "$2"
+  verify|read)
+    [[ $# -eq 2 ]] || { usage; exit 1; }
+    exec ${NET_RX} "$1" aib "$2"
     ;;
   *)
     usage
