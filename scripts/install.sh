@@ -116,6 +116,8 @@ exitIfNotRoot
 ./install-commstat.sh
 # Install OpenHamClock (dashboard)
 ./install-openhamclock.sh
+# Install POTACAT (spots, rig control, ECHOCAT remote)
+./install-potacat.sh
 
 # Install simple WWV util
 ./install-et-wwv.sh

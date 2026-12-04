@@ -1,0 +1,60 @@
+#!/bin/bash
+#
+# Author  : to_debian
+# Date    : 3 December 2026
+# Purpose : Start POTACAT with privacy defaults and token-protected LAN access
+#
+# First start: usage statistics and the update check off; ECHOCAT (phone and
+# browser access) on the local network over HTTPS, token required, no
+# tap-to-pair requests. Every start: if ECHOCAT is on, a token stays required.
+# POTACAT gives main settings.json values priority over profile values, so
+# this also covers profiles added later.
+#
+# Remote access from a phone or browser on the same network:
+#   https://<this computer's address>:7300
+# The token is in POTACAT under Settings > ECHOCAT, or pair the ECHOCAT app
+# with the QR code shown there.
+
+APP="/opt/POTACAT/potacat"
+CONF_DIR="${HOME}/.config/POTACAT"
+SETTINGS="${CONF_DIR}/settings.json"
+
+notify_user() {
+  notify-send -t 5000 --app-name="EmComm Tools" "POTACAT" "$1"
+}
+
+[[ -x "${APP}" ]] || { notify_user "POTACAT is not installed."; exit 1; }
+
+# Settings hold passwords: keep them readable by this user only.
+umask 077
+mkdir -p "${CONF_DIR}"
+
+if [[ ! -s "${SETTINGS}" ]]; then
+  cat > "${SETTINGS}" <<'EOF'
+{
+  "firstRun": true,
+  "enableTelemetry": false,
+  "disableAutoUpdate": true,
+  "remoteAccess": "lan",
+  "remoteRequireToken": true,
+  "allowPairRequests": false,
+  "echocatMultiClient": false
+}
+EOF
+elif ! jq -e 'type == "object"' "${SETTINGS}" > /dev/null 2>&1; then
+  # POTACAT would fall back to its defaults: LAN access with no token.
+  notify_user "POTACAT settings are damaged (${SETTINGS}). Fix or remove the file. Not starting."
+  exit 1
+elif jq -e '.remoteAccess != "off" and .remoteRequireToken != true' "${SETTINGS}" > /dev/null; then
+  tmp=$(mktemp "${CONF_DIR}/.settings.XXXXXX")
+  if jq '.remoteRequireToken = true' "${SETTINGS}" > "${tmp}"; then
+    mv "${tmp}" "${SETTINGS}"
+  else
+    rm -f "${tmp}"
+    notify_user "Could not check POTACAT's ECHOCAT settings. Not starting."
+    exit 1
+  fi
+fi
+chmod 600 "${SETTINGS}"
+
+exec "${APP}" "$@"
