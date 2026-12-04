@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Name=OpenHamClock
+Comment=Ham radio dashboard: spots, space weather, propagation, satellites, EmComm view
+Exec=/opt/emcomm-tools/bin/et-openhamclock start
+Icon=preferences-system-time
+Terminal=false
+X-MultipleArgs=false
+Type=Application
+Categories=HamRadio;
+StartupNotify=false

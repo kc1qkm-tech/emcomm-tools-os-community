@@ -1,0 +1,100 @@
+#!/bin/bash
+#
+# Author  : to_debian
+# Date    : 3 December 2026
+# Purpose : Start OpenHamClock for this user and open it in the browser
+#
+# The server runs as a systemd user unit, listens on this computer only and
+# keeps its settings and data in ~/.local/share/emcomm-tools/openhamclock.
+# The first start prefills the callsign and grid from EmComm Tools.
+
+APP="/opt/openhamclock/openhamclock"
+DATA_DIR="${HOME}/.local/share/emcomm-tools/openhamclock"
+UNIT="et-openhamclock"
+PORT=3001
+URL="http://localhost:${PORT}"
+
+usage() {
+  echo "usage: $(basename $0) <command>"
+  echo "  start   - Start OpenHamClock (if needed) and open it in the browser"
+  echo "  stop    - Stop OpenHamClock"
+  echo "  status  - Show whether OpenHamClock is running"
+}
+
+notify_user() {
+  notify-send -t 5000 --app-name="EmComm Tools" "OpenHamClock" "$1"
+}
+
+# First start only: later changes made in OpenHamClock are kept.
+create_env() {
+  local user_conf="${ET_USER_CONFIG:-${HOME}/.config/emcomm-tools/user.json}"
+  local callsign grid
+  callsign=$(jq -r '.callsign // empty' "${user_conf}" 2>/dev/null)
+  grid=$(et-system-info grid 2>/dev/null)
+  [[ "${callsign}" =~ ^[A-Za-z0-9/]+$ ]] || callsign="N0CALL"
+  [[ "${grid}" =~ ^[A-Ra-r]{2}[0-9]{2}([A-Xa-x]{2})?$ ]] || grid="FN31"
+
+  cat > "${DATA_DIR}/.env" <<EOF
+# Created by et-openhamclock. Edit here or in OpenHamClock's Settings.
+CALLSIGN=${callsign}
+LOCATOR=${grid}
+PORT=${PORT}
+HOST=localhost
+# This computer only. 0.0.0.0 would let other devices on the network change
+# settings, because the write endpoints have no password by default.
+BIND_HOST=127.0.0.1
+OPEN_BROWSER=false
+AUTO_UPDATE_ENABLED=false
+EOF
+}
+
+start() {
+  [[ -x "${APP}" ]] || { notify_user "OpenHamClock is not installed."; exit 1; }
+
+  mkdir -p "${DATA_DIR}"
+  [[ -e "${DATA_DIR}/.env" ]] || create_env
+
+  if ! systemctl --user is-active --quiet "${UNIT}"; then
+    systemctl --user reset-failed "${UNIT}" 2>/dev/null
+    systemd-run --user --quiet --unit="${UNIT}" \
+      --working-directory="${DATA_DIR}" \
+      --setenv=OPENHAMCLOCK_HOME="${DATA_DIR}" \
+      --setenv=OPEN_BROWSER=false \
+      "${APP}" || { notify_user "OpenHamClock did not start."; exit 1; }
+  fi
+
+  for i in $(seq 1 30); do
+    curl -s -f -o /dev/null "${URL}/api/version" && break
+    sleep 1
+  done
+  curl -s -f -o /dev/null "${URL}/api/version" || {
+    notify_user "OpenHamClock did not start. Run: journalctl --user -u ${UNIT}"
+    exit 1
+  }
+
+  xdg-open "${URL}" > /dev/null 2>&1 &
+}
+
+stop() {
+  systemctl --user stop "${UNIT}" 2>/dev/null
+}
+
+status() {
+  systemctl --user status "${UNIT}" --no-pager
+}
+
+case $1 in
+  start|"")
+    start
+    ;;
+  stop)
+    stop
+    ;;
+  status)
+    status
+    ;;
+  *)
+    usage
+    exit 1
+    ;;
+esac

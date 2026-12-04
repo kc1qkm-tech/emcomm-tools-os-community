@@ -114,6 +114,8 @@ exitIfNotRoot
 ./install-wsjtx.sh
 # Install CommStat (JS8Call STATREPs)
 ./install-commstat.sh
+# Install OpenHamClock (dashboard)
+./install-openhamclock.sh
 
 # Install simple WWV util
 ./install-et-wwv.sh
