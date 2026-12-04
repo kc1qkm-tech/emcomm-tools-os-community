@@ -1,0 +1,16 @@
+[Unit]
+Description=EmComm Tools: apply the default security level (strong) once
+Documentation=file:/etc/skel/add-ons/security/README.md
+# Runs once per system (live session: every boot). Afterwards the user's own
+# choice, made with ~/add-ons/security/etc-harden.sh, is left alone.
+ConditionPathExists=!/var/lib/emcomm-tools/security-default-applied
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/emcomm-tools/bin/et-harden strong
+ExecStartPost=/bin/sh -c 'mkdir -p /var/lib/emcomm-tools && touch /var/lib/emcomm-tools/security-default-applied'
+
+[Install]
+WantedBy=multi-user.target
