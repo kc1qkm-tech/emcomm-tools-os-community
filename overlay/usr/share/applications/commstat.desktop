@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Name=CommStat
+Comment=JS8Call STATREPs and situational awareness
+Exec=/opt/emcomm-tools/bin/et-commstat
+Icon=radiation-32
+Terminal=false
+X-MultipleArgs=false
+Type=Application
+Categories=HamRadio;
+StartupNotify=true

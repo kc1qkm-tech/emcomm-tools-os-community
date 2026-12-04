@@ -112,6 +112,8 @@ exitIfNotRoot
 
 # Install WSJT-X (FT8)
 ./install-wsjtx.sh
+# Install CommStat (JS8Call STATREPs)
+./install-commstat.sh
 
 # Install simple WWV util
 ./install-et-wwv.sh

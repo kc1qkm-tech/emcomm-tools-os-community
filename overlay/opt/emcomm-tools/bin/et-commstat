@@ -1,0 +1,33 @@
+#!/bin/bash
+#
+# Author  : to_debian
+# Date    : 3 December 2026
+# Purpose : Start CommStat from a per-user copy
+#
+# CommStat keeps its database (traffic.db3) and settings (config.ini) in its
+# program folder, so each user runs a copy in their home directory. The copy
+# is refreshed when a new CommStat version is installed; the user's database
+# and settings are kept.
+
+APP_DIR="/opt/commstat"
+USER_DIR="${HOME}/.local/share/emcomm-tools/commstat"
+VERSION_FILE="${USER_DIR}/.etc-commstat-version"
+
+[[ -d "${APP_DIR}" ]] || { echo "CommStat is not installed."; exit 1; }
+
+VERSION=$(basename "$(readlink -f "${APP_DIR}")")
+
+if [[ ! -e "${VERSION_FILE}" || "$(cat "${VERSION_FILE}")" != "${VERSION}" ]]; then
+  mkdir -p "${USER_DIR}"
+  tar -C "${APP_DIR}" \
+    --exclude=./venv \
+    --exclude=./updates \
+    --exclude=./config.ini \
+    --exclude='./traffic.db3' \
+    --exclude='./traffic.db3-*' \
+    -cf - . | tar -C "${USER_DIR}" -xf - || exit 1
+  echo "${VERSION}" > "${VERSION_FILE}"
+fi
+
+cd "${USER_DIR}" || exit 1
+exec "${APP_DIR}/venv/bin/python" commstat.py "$@"

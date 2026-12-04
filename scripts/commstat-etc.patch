@@ -1,0 +1,102 @@
+# EmComm Tools changes to CommStat 5.9.2 (GPL-3.0), applied by install-commstat.sh:
+# - Removed the "Live Better" menu item
+# - Disabled program self-updates (CommStat versions come with ETC builds)
+# - Start Off-Grid until the user chooses Online
+# - STATREP auto-acks (rf_ack) off unless enabled per JS8 connector
+diff -u a/connector_manager.py b/connector_manager.py
+--- a/connector_manager.py	2026-12-03 19:01:42.211506015 -0500
++++ b/connector_manager.py	2026-12-03 19:01:42.227506015 -0500
+@@ -178,7 +178,7 @@
+         set_as_default: bool = False,
+         server: str = DEFAULT_SERVER,
+         auto_connect: bool = True,
+-        rf_ack: bool = True,
++        rf_ack: bool = False,  # EmComm Tools: no automatic RF acks by default
+     ) -> bool:
+         """
+         Add a new connector.
+diff -u a/js8_connectors.py b/js8_connectors.py
+--- a/js8_connectors.py	2026-12-03 19:01:42.211506015 -0500
++++ b/js8_connectors.py	2026-12-03 19:01:42.227506015 -0500
+@@ -202,7 +202,7 @@
+ 
+             is_enabled = bool(conn.get("enabled", 1))
+             auto       = bool(conn.get("auto_connect", 1))
+-            rf_ack     = bool(conn.get("rf_ack", 1))
++            rf_ack     = bool(conn.get("rf_ack", 0))
+             rig     = conn.get("rig_name", "")
+             server  = conn.get("server",   DEFAULT_SERVER)
+             port    = str(conn.get("tcp_port", DEFAULT_TCP_PORT))
+@@ -276,12 +276,12 @@
+ 
+         # Default Auto/RF Ack = checked for a new row; for an edit, read from the underlying DB row.
+         auto_default = True
+-        rf_ack_default = True
++        rf_ack_default = False  # EmComm Tools: no automatic RF acks by default
+         if not adding and self._edit_id is not None:
+             conn = self.connector_manager.get_connector_by_id(self._edit_id)
+             if conn:
+                 auto_default = bool(conn.get("auto_connect", 1))
+-                rf_ack_default = bool(conn.get("rf_ack", 1))
++                rf_ack_default = bool(conn.get("rf_ack", 0))
+         self._iw_auto.setChecked(auto_default)
+         self._iw_rf_ack.setChecked(rf_ack_default)
+ 
+diff -u a/little_gucci.py b/little_gucci.py
+--- a/little_gucci.py	2026-12-03 19:01:42.207506015 -0500
++++ b/little_gucci.py	2026-12-03 19:01:42.227506015 -0500
+@@ -4290,7 +4290,6 @@
+         # saved while the window is still alive.
+         create_action(self.menubar, "Exit" + _MENUBAR_GAP, "exit", self.close)
+         create_action(self.menubar, "What's New" + _MENUBAR_GAP, "whats_new", self._on_whats_new)
+-        create_action(self.menubar, "Live Better", "live_better", self._on_live_better)
+ 
+         # Add status bar
+         self.statusbar = QtWidgets.QStatusBar(self)
+@@ -5950,6 +5949,9 @@
+         Returns:
+             True if download was successful, False otherwise
+         """
++        # EmComm Tools: program updates come with EmComm Tools builds, not from the server.
++        print("Ignoring program_update: updates are disabled in this EmComm Tools build")
++        return False
+         try:
+             lines = [line.strip() for line in content.split('\n') if line.strip()]
+             if not lines or lines[0] != 'program_update':
+@@ -9199,10 +9201,6 @@
+         """Open the What's New page in the user's browser."""
+         self._open_external_link("https://commstat.app/new-features.php", "What's New")
+ 
+-    def _on_live_better(self) -> None:
+-        """Open the Live Better page in the user's browser."""
+-        self._open_external_link("https://commstat.app/how-are-you-feeling.php", "Live Better")
+-
+     def _on_flock_camera_map(self) -> None:
+         """Open the Flock Camera Map (deflock.org) in the user's browser."""
+         self._open_external_link("https://maps.deflock.org/?lat=39.8283&lng=-98.5795&zoom=4.00", "Flock Camera Map")
+@@ -11098,7 +11096,7 @@
+         statrep row's own comments/remarks recording that the ack went out.
+         """
+         connector = self.connector_manager.get_connector_by_name(rig_name)
+-        if not connector or not connector.get("rf_ack", 1):
++        if not connector or not connector.get("rf_ack", 0):
+             return
+ 
+         my_callsign = self.get_callsign_for_rig(rig_name)
+diff -u a/netguard.py b/netguard.py
+--- a/netguard.py	2026-12-03 19:01:42.211506015 -0500
++++ b/netguard.py	2026-12-03 19:01:42.227506015 -0500
+@@ -55,10 +55,10 @@
+     try:
+         config = read_config(_config_path())
+         if config.has_section(_SECTION):
+-            return config.getboolean(_SECTION, _KEY, fallback=True)
++            return config.getboolean(_SECTION, _KEY, fallback=False)  # EmComm Tools: Off-Grid by default
+     except ValueError as e:
+-        print(f"[netguard] Could not read {_KEY} from {_config_path()}: {e}. Assuming Online.")
+-    return True
++        print(f"[netguard] Could not read {_KEY} from {_config_path()}: {e}. Assuming Off-Grid.")
++    return False  # EmComm Tools: Off-Grid by default
+ 
+ 
+ def _write_to_disk(value: bool) -> bool:
