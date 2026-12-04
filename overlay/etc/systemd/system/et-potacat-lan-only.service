@@ -1,0 +1,13 @@
+[Unit]
+Description=EmComm Tools: POTACAT remote access (TCP 7300) from local networks only
+Wants=network-pre.target
+Before=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/emcomm-tools/potacat-lan-only.nft
+ExecStop=/usr/sbin/nft delete table inet et_potacat
+
+[Install]
+WantedBy=multi-user.target

@@ -5,7 +5,9 @@
 #
 # POTACAT is GPL-3.0 (https://github.com/Waffleslop/POTACAT). The menu
 # entry runs et-potacat, which presets privacy settings on first start and
-# requires a token for ECHOCAT access from the local network.
+# requires a token for ECHOCAT access from the local network. A firewall rule
+# (et-potacat-lan-only.service) drops ECHOCAT connections from non-private
+# addresses.
 set -e
 trap 'last_command=$current_command; current_command=$BASH_COMMAND' DEBUG
 trap 'et-log "\"${last_command}\" command failed with exit code $?."' ERR
@@ -30,6 +32,12 @@ fi
 echo "${SHA256}  ${ET_DIST_DIR}/${FILE}" | sha256sum -c -
 
 apt install -y ${ET_DIST_DIR}/${FILE}
+
+# ECHOCAT (TCP 7300) from this computer and private networks only.
+mkdir -p /etc/emcomm-tools
+cp -v ../overlay/etc/emcomm-tools/potacat-lan-only.nft /etc/emcomm-tools/
+cp -v ../overlay/etc/systemd/system/et-potacat-lan-only.service /etc/systemd/system/
+systemctl enable et-potacat-lan-only.service
 
 # Launch through et-potacat (keeps %U for potacat:// links).
 for desktop in /usr/share/applications/potacat*.desktop; do
