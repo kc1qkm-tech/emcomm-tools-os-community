@@ -2,7 +2,9 @@
 gnome-core
 # r7's Ubuntu desktop apps that gnome-core doesn't include (Debian's full GNOME
 # adds many more that r7 didn't have). alsa-utils: ETC's audio scripts.
+# libnotify-bin: notify-send, used by ETC's scripts for desktop messages.
 alsa-utils
+libnotify-bin
 anacron
 xorg
 xdg-user-dirs-gtk
