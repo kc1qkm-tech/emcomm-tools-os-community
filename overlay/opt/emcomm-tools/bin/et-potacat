@@ -6,7 +6,8 @@
 #
 # First start: usage statistics and the update check off; ECHOCAT (phone and
 # browser access) on the local network over HTTPS, token required, no
-# tap-to-pair requests. Every start: if ECHOCAT is on, a token stays required.
+# tap-to-pair requests. Every start: if ECHOCAT is on, a token of at least 16
+# characters stays required (POTACAT's own is 6 and guessable).
 # POTACAT gives main settings.json values priority over profile values, so
 # this also covers profiles added later.
 #
@@ -45,13 +46,31 @@ elif ! jq -e 'type == "object"' "${SETTINGS}" > /dev/null 2>&1; then
   # POTACAT would fall back to its defaults: LAN access with no token.
   notify_user "POTACAT settings are damaged (${SETTINGS}). Fix or remove the file. Not starting."
   exit 1
-elif jq -e '.remoteAccess != "off" and .remoteRequireToken != true' "${SETTINGS}" > /dev/null; then
+fi
+
+# The settings POTACAT will use: the active profile's, overridden by the main
+# file (profile folders use '_' for '/' in the callsign).
+ACTIVE=$(jq -r '.activeProfile // empty' "${SETTINGS}")
+PROFILE="${CONF_DIR}/profiles/${ACTIVE//\//_}/settings.json"
+[[ -n "${ACTIVE}" && -s "${PROFILE}" ]] || PROFILE=/dev/null
+EFFECTIVE=$(jq -s '(.[1] // {}) + .[0]' "${SETTINGS}" "${PROFILE}" 2>/dev/null) || EFFECTIVE=$(cat "${SETTINGS}")
+
+# ECHOCAT on: a token is required, and it is at least 16 characters. POTACAT's
+# own 6-character token can be guessed from the network, because failed
+# sign-ins are not slowed down. Same alphabet: no look-alike characters.
+if echo "${EFFECTIVE}" | jq -e '.remoteAccess != "off" and
+     (.remoteRequireToken != true or ((.remoteToken // "") | length) < 16)' > /dev/null; then
+  NEW_TOKEN=$(tr -dc 'ACDEFGHJKMNPQRTUVWXY34679' < /dev/urandom | head -c 16)
+  KEEP_TOKEN=$(echo "${EFFECTIVE}" | jq -r 'if ((.remoteToken // "") | length) >= 16 then .remoteToken else "" end')
+  TOKEN="${KEEP_TOKEN:-${NEW_TOKEN}}"
   tmp=$(mktemp "${CONF_DIR}/.settings.XXXXXX")
-  if jq '.remoteRequireToken = true' "${SETTINGS}" > "${tmp}"; then
+  if [[ ${#TOKEN} -eq 16 || -n "${KEEP_TOKEN}" ]] && \
+     jq --arg t "${TOKEN}" '.remoteRequireToken = true | .remoteToken = $t' "${SETTINGS}" > "${tmp}"; then
     mv "${tmp}" "${SETTINGS}"
+    [[ -z "${KEEP_TOKEN}" ]] && notify_user "New ECHOCAT access token. See Settings > ECHOCAT."
   else
     rm -f "${tmp}"
-    notify_user "Could not check POTACAT's ECHOCAT settings. Not starting."
+    notify_user "Could not secure POTACAT's ECHOCAT settings. Not starting."
     exit 1
   fi
 fi

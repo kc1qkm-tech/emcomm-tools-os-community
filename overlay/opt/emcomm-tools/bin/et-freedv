@@ -6,8 +6,8 @@
 #
 # Stops other EmComm Tools modems (they would hold the audio interface) and
 # applies ETC's audio levels. Set up once in the app:
-#   Rig   : Tools > PTT Config > Use Hamlib PTT, rig 'Hamlib NET rigctl',
-#           serial port 'localhost:4532' (ETC's rigctld)
+#   Rig   : Easy Setup (Tools > Easy Setup) > Hamlib CAT Control, rig
+#           'Hamlib NET rigctl', port 'localhost:4532' (ETC's rigctld)
 #   Audio : the radio's USB audio device (ET_AUDIO / sysdefault:CARD=ET_AUDIO)
 
 notify_user() {

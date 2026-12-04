@@ -224,6 +224,10 @@ js8_start() {
   done < <(jq -r '.js8call.conf // {} | to_entries[] | "\(.key)\t\(.value)"' "${SRC}")
 
   # Receive only. Applied last so a source cannot turn transmitting back on.
+  # TransmitOFF is the TX button (tested with JS8Call 2.2.0: true = off).
+  js8_set "${JS8_RX_CONF}" TransmitOFF true
+  js8_set "${JS8_RX_CONF}" RelayOFF true
+  js8_set "${JS8_RX_CONF}" TransmitDirected false
   js8_set "${JS8_RX_CONF}" AutoreplyOnAtStartup false
   js8_set "${JS8_RX_CONF}" HeartbeatAckSNR false
   js8_set "${JS8_RX_CONF}" TxQSYAllowed false

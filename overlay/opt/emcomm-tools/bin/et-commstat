@@ -30,4 +30,7 @@ if [[ ! -e "${VERSION_FILE}" || "$(cat "${VERSION_FILE}")" != "${VERSION}" ]]; t
 fi
 
 cd "${USER_DIR}" || exit 1
+# Use only Debian's packages and the venv: other ETC tools pip-install newer
+# numpy into ~/.local, which breaks Debian's pandas.
+export PYTHONNOUSERSITE=1
 exec "${APP_DIR}/venv/bin/python" commstat.py "$@"
