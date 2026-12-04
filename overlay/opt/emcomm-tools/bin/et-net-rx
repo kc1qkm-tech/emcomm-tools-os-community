@@ -6,9 +6,11 @@
 #
 # Each source is a JSON file in /opt/emcomm-tools/conf/net-rx.d/ or
 # ~/.config/emcomm-tools/net-rx.d/ (a user file overrides a system file with
-# the same name). A source names the app, either a UTC day and time windows or
-# (on demand) a default frequency and duration, the modem and how results are
-# captured and checked.
+# the same name). A source names the app, either a schedule or (on demand) a
+# default frequency and duration, the modem and how results are captured and
+# checked. Schedules: "day" (1=Monday..7) or "days" [..], time "windows", and an
+# optional "tz" (default UTC; e.g. America/New_York keeps local times through
+# daylight saving). fldigi sources can pick a modem per weekday ("day_modem").
 #
 # Supported apps    : fldigi, js8call, qsstv
 # Supported capture : fldigi: files (flmsg/flamp), text (received text)
@@ -163,7 +165,7 @@ fldigi_start() {
   fldigi_wait || fail "fldigi did not start."
 
   local modem carrier
-  modem=$(sj .fldigi.modem)
+  modem=${SRC_MODEM:-$(sj .fldigi.modem)}
   carrier=$(sj .fldigi.carrier)
 
   rpc main.rx_only > /dev/null || fail "Could not disable transmit in fldigi."
@@ -668,21 +670,27 @@ run_session() {
 }
 
 receive() {
-  local day; day=$(sj .day)
+  local days; days=$(jq -r '(.days // (if .day then [.day] else [] end)) | map(tostring) | join(" ")' "${SRC}")
   # On-demand sources (no schedule) start now with their defaults.
-  [[ -z "${day}" ]] && { listen; return; }
+  [[ -z "${days}" ]] && { listen; return; }
   local first; first=$(jq -r '.windows[0].start' "${SRC}")
+  local tz; tz=$(sj .tz); [[ -z "${tz}" ]] && tz=UTC
+  [[ -e "/usr/share/zoneinfo/${tz}" ]] || fail "${SRC_NAME}: unknown time zone '${tz}'."
+  local zone; zone=$([[ "${tz}" = UTC ]] && echo Z || echo " ${tz}")
 
   local schedule; schedule=$(sj .schedule)
-  [[ -z "${schedule}" ]] && schedule="${DAY_NAMES[${day}]}s from ${first/:/}Z"
+  [[ -z "${schedule}" ]] && schedule="days ${days} from ${first/:/}${zone}"
 
-  [[ $(date -u +%u) -eq ${day} ]] || \
-    fail "Sent ${schedule}. Run this again then."
+  local dow; dow=$(TZ="${tz}" date +%u)
+  [[ " ${days} " == *" ${dow} "* ]] || fail "Sent ${schedule}. Run this again then."
+
+  # Modem for today, if the source picks one per weekday.
+  SRC_MODEM=$(jq -r --arg d "${dow}" '.fldigi.day_modem[$d] // empty' "${SRC}")
 
   local windows last_end
   windows=$(jq -r '.windows[] | "\(.start) \(.end) \(.freq)"' "${SRC}" \
     | while read -r s e f; do
-        echo "$(date -u -d "today ${s}" +%s) $(date -u -d "today ${e}" +%s) ${f}"
+        echo "$(TZ="${tz}" date -d "today ${s}" +%s) $(TZ="${tz}" date -d "today ${e}" +%s) ${f}"
       done)
   last_end=$(echo "${windows}" | tail -1 | cut -d' ' -f2)
 
@@ -690,7 +698,7 @@ receive() {
 
   local start; start=$(echo "${windows}" | head -1 | cut -d' ' -f1)
   if [[ $(date -u +%s) -lt ${start} ]]; then
-    notify_user "Waiting. Listening starts at ${first/:/}Z."
+    notify_user "Waiting. Listening starts at ${first/:/}${zone}${SRC_MODEM:+ (${SRC_MODEM})}."
     sleep_until ${start}
   fi
 
@@ -714,7 +722,7 @@ list() {
       [[ " ${seen} " == *" ${id} "* ]] && continue
       seen+=" ${id}"
       jq -r --arg id "${id}" --argjson names '["","Mon","Tue","Wed","Thu","Fri","Sat","Sun"]' \
-        'if .day then "\($id)\t\(.name) (\($names[.day]) \(.windows[0].start)Z, \(.app))"
+        'if (.days // .day) then "\($id)\t\(.name) (\((.days // [.day]) | map($names[.]) | join(",")) \(.windows[0].start) \(.tz // "UTC"), \(.app))"
          else ((.listen.mhz | tostring | split(".")) as $p | "\($id)\t\(.name) (on demand, \($p[0]).\((($p[1] // "") + "000")[0:3]) MHz, \(.app))") end' "${f}"
     done
   done | awk -F'\t' '{ printf "%-20s %s\n", $1, $2 }'

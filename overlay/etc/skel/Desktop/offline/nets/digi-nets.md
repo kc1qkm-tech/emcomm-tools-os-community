@@ -65,3 +65,9 @@ Pictures: **Receive ISS SSTV** (145.800 FM, during ARISS events) and
 `~/Desktop/SSTV/<date>/`. More: `sstv-40m`, `sstv-80m`, `dsstv-20m`
 (digital SSTV). QSSTV cannot transmit during these sessions. **Stop
 Receiving** ends any session early and keeps what arrived.
+
+W1AW digital bulletins (ARRL, Monday to Friday at 6 and 9 pm Eastern):
+`et-net-rx receive w1aw-digital-1800` (7.095 MHz) and `w1aw-digital-2100`
+(3.5975 MHz) capture the first mode of the day (Mon/Thu RTTY, Tue/Fri BPSK31,
+Wed MFSK16) into `~/Desktop/W1AW/<date>/`. For another band:
+`et-net-rx listen w1aw-digital-1800 14.095 30`.

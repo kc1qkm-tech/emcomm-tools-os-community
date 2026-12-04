@@ -1,0 +1,24 @@
+{
+  "name": "W1AW digital bulletin, 9 pm Eastern",
+  "app": "fldigi",
+  "schedule": "Monday to Friday at 9:00 pm Eastern (first mode of the day: Mon/Thu RTTY, Tue/Fri BPSK31, Wed MFSK16)",
+  "days": [1, 2, 3, 4, 5],
+  "tz": "America/New_York",
+  "windows": [
+    { "start": "20:58", "end": "21:30", "freq": 3597500 }
+  ],
+  "rig_mode": "PKTUSB",
+  "fldigi": {
+    "modem": "RTTY",
+    "day_modem": { "1": "RTTY", "2": "BPSK31", "3": "MFSK16", "4": "RTTY", "5": "BPSK31" },
+    "carrier": 1500,
+    "rsid": false,
+    "afc": true,
+    "squelch": true,
+    "conf": { "RTTYBAUD": "0", "RTTYSHIFT": "3", "RTTYREVERSE": "0" }
+  },
+  "capture": "text",
+  "verify": { "type": "none" },
+  "folder": "W1AW",
+  "missed": "W1AW also sends on 3.5975, 7.095, 14.095, 18.1025, 21.095 and 28.095 MHz: try another band with et-net-rx listen."
+}
