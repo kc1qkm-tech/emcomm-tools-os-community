@@ -118,6 +118,9 @@ exitIfNotRoot
 ./install-openhamclock.sh
 # Install POTACAT (spots, rig control, ECHOCAT remote)
 ./install-potacat.sh
+# Install FreeDV (digital voice) and QSSTV (SSTV)
+./install-freedv.sh
+./install-qsstv.sh
 
 # Install simple WWV util
 ./install-et-wwv.sh

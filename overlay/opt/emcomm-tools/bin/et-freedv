@@ -1,0 +1,25 @@
+#!/bin/bash
+#
+# Author  : to_debian
+# Date    : 3 December 2026
+# Purpose : Start FreeDV (HF digital voice) with EmComm Tools PnP support
+#
+# Stops other EmComm Tools modems (they would hold the audio interface) and
+# applies ETC's audio levels. Set up once in the app:
+#   Rig   : Tools > PTT Config > Use Hamlib PTT, rig 'Hamlib NET rigctl',
+#           serial port 'localhost:4532' (ETC's rigctld)
+#   Audio : the radio's USB audio device (ET_AUDIO / sysdefault:CARD=ET_AUDIO)
+
+notify_user() {
+  notify-send -t 5000 --app-name="EmComm Tools" "$1"
+}
+
+/opt/emcomm-tools/bin/et-kill-all
+
+if [[ -e /dev/et-audio ]] && arecord -l 2>/dev/null | grep -q ET_AUDIO; then
+  /opt/emcomm-tools/bin/et-audio update-config
+else
+  notify_user "No supported radio audio interface found. Starting FreeDV (HF digital voice) anyway."
+fi
+
+exec /usr/bin/freedv "$@"
