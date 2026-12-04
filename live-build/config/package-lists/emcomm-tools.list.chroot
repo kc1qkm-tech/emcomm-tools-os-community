@@ -31,6 +31,8 @@ mintstick
 calamares
 calamares-settings-debian
 sudo
+# Firewall, installed but off as in Ubuntu; ~/add-ons/security turns it on.
+ufw
 git
 curl
 ca-certificates
