@@ -1,0 +1,11 @@
+{
+  "name": "ISS SSTV (ARISS events)",
+  "app": "qsstv",
+  "listen": { "mhz": 145.800, "minutes": 120 },
+  "rig_mode": "PKTFM",
+  "rig_width": 0,
+  "capture": "images",
+  "verify": { "type": "none" },
+  "folder": "SSTV",
+  "missed": "The ISS sends SSTV only during ARISS events (see ariss.org), and only while it passes overhead."
+}

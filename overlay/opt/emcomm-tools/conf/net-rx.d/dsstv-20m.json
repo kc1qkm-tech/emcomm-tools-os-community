@@ -1,0 +1,11 @@
+{
+  "name": "Digital SSTV, 20 m",
+  "app": "qsstv",
+  "listen": { "mhz": 14.233, "minutes": 60 },
+  "rig_mode": "PKTUSB",
+  "rig_width": 3000,
+  "capture": "images",
+  "verify": { "type": "none" },
+  "folder": "SSTV",
+  "missed": "Try again when 20 m is open."
+}

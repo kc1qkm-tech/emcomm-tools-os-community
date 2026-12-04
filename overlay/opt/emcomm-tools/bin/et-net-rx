@@ -2,16 +2,18 @@
 #
 # Author  : to_debian
 # Date    : 3 December 2026
-# Purpose : Receive-only capture of scheduled HF broadcasts and nets
+# Purpose : Receive-only capture of scheduled HF broadcasts, nets and images
 #
 # Each source is a JSON file in /opt/emcomm-tools/conf/net-rx.d/ or
 # ~/.config/emcomm-tools/net-rx.d/ (a user file overrides a system file with
-# the same name). A source names the app, the UTC day and time windows, the
-# frequencies, the modem and how results are captured and checked.
+# the same name). A source names the app, either a UTC day and time windows or
+# (on demand) a default frequency and duration, the modem and how results are
+# captured and checked.
 #
-# Supported apps    : fldigi, js8call
+# Supported apps    : fldigi, js8call, qsstv
 # Supported capture : fldigi: files (flmsg/flamp), text (received text)
 #                     js8call: messages (directed messages, optionally by group)
+#                     qsstv: images (SSTV and digital SSTV pictures)
 # Supported verify  : pgp, none
 #
 # Preconditions
@@ -35,6 +37,14 @@ JS8_RIG_NAME="net-rx"
 JS8_CONF="${HOME}/.config/JS8Call.ini"
 JS8_RX_CONF="${HOME}/.config/JS8Call - ${JS8_RIG_NAME}.ini"
 JS8_API_PORT=2443
+
+# QSSTV has one config file: it is saved before a session, made receive-only
+# for the session and put back afterwards.
+QSSTV_CONF="${HOME}/.config/ON4QZ/qsstv_9.0.conf"
+QSSTV_SAVED="${RX_DATA_DIR}/qsstv_9.0.conf.saved"
+QSSTV_NONE="${RX_DATA_DIR}/qsstv_9.0.conf.none"
+
+SESSION_PID_FILE="${RX_DATA_DIR}/session.pid"
 NBEMS_DIR="${HOME}/.nbems"
 POLL_SECONDS=5
 
@@ -43,8 +53,10 @@ DAY_NAMES=(x Monday Tuesday Wednesday Thursday Friday Saturday Sunday)
 usage() {
   echo "usage: $(basename $0) <command>"
   echo "  list                              - List receive sources"
-  echo "  receive <source>                  - Receive the next scheduled window today (waits if early)"
-  echo "  listen <source> <MHz> <minutes>   - Receive now on a frequency (e.g. a rebroadcast)"
+  echo "  receive <source>                  - Receive the next scheduled window today (waits if early);"
+  echo "                                      on-demand sources start now with their defaults"
+  echo "  listen <source> [MHz] [minutes]   - Receive now (e.g. a rebroadcast); defaults from the source"
+  echo "  stop                              - End the running session early and collect what arrived"
   echo "  verify <source> <file>            - Check the signature of a received file"
   echo "  read <source> <file>              - Write a plain text copy of a received file"
 }
@@ -89,8 +101,8 @@ load_source() {
   [[ -z "${SRC_FOLDER}" ]] && SRC_FOLDER=${SRC_ID}
 
   case "${SRC_APP}:${SRC_CAPTURE}" in
-    fldigi:files|fldigi:text|js8call:messages) ;;
-    fldigi:*|js8call:*) fail "${SRC_NAME}: capture '${SRC_CAPTURE}' is not supported for ${SRC_APP}." ;;
+    fldigi:files|fldigi:text|js8call:messages|qsstv:images) ;;
+    fldigi:*|js8call:*|qsstv:*) fail "${SRC_NAME}: capture '${SRC_CAPTURE}' is not supported for ${SRC_APP}." ;;
     *) fail "${SRC_NAME}: app '${SRC_APP}' is not supported yet." ;;
   esac
 }
@@ -189,20 +201,26 @@ fldigi_text_stop() {
 # JS8Call adapter
 ##################
 
-# Set key=value in the [Configuration] section, adding the key if missing.
-js8_set() {
-  local file=$1 key=$2 value=$3 tmp
+# Set key=value in an INI [section], adding the key (or section) if missing.
+ini_set() {
+  local file=$1 section=$2 key=$3 value=$4 tmp
   tmp=$(mktemp)
-  awk -v key="${key}" -v value="${value}" '
+  awk -v sec="[${section}]" -v key="${key}" -v value="${value}" '
     /^\[/ {
-      if (in_conf && !done) { print key "=" value; done = 1 }
-      in_conf = ($0 == "[Configuration]")
+      if (in_sec && !done) { print key "=" value; done = 1 }
+      in_sec = ($0 == sec)
     }
-    in_conf && index($0, key "=") == 1 { if (!done) print key "=" value; done = 1; next }
+    in_sec && index($0, key "=") == 1 { if (!done) print key "=" value; done = 1; next }
     { print }
-    END { if (in_conf && !done) print key "=" value }
+    END {
+      if (!done) { if (!in_sec) print sec; print key "=" value }
+    }
   ' "${file}" > "${tmp}" && cat "${tmp}" > "${file}"
   rm -f "${tmp}"
+}
+
+js8_set() {
+  ini_set "$1" Configuration "$2" "$3"
 }
 
 js8_api_up() {
@@ -273,16 +291,86 @@ js8_capture_stop() {
   kill ${JS8_CAPTURE_PID} 2>/dev/null
 }
 
+################
+# QSSTV adapter
+################
+
+# Put the user's own QSSTV settings back (also after an interrupted session).
+qsstv_restore() {
+  if [[ -e "${QSSTV_SAVED}" ]]; then
+    mv -f "${QSSTV_SAVED}" "${QSSTV_CONF}"
+  elif [[ -e "${QSSTV_NONE}" ]]; then
+    rm -f "${QSSTV_CONF}"
+  fi
+  rm -f "${QSSTV_NONE}"
+}
+
+qsstv_start() {
+  /opt/emcomm-tools/bin/et-kill-all
+  # A running QSSTV would save over the receive-only settings when it exits.
+  pkill -x qsstv 2>/dev/null && sleep 2
+  mkdir -p "${RX_DATA_DIR}" "$(dirname "${QSSTV_CONF}")"
+  qsstv_restore
+
+  if [[ -e "${QSSTV_CONF}" ]]; then
+    cp "${QSSTV_CONF}" "${QSSTV_SAVED}"
+  else
+    touch "${QSSTV_NONE}" "${QSSTV_CONF}"
+  fi
+
+  # Receive only: no CAT and no serial PTT, so QSSTV cannot key the radio
+  # (net-rx tunes it). No online status or hybrid (internet) features.
+  ini_set "${QSSTV_CONF}" radio1 enableCAT false
+  ini_set "${QSSTV_CONF}" radio1 enableSerialPTT false
+  ini_set "${QSSTV_CONF}" radio1 enableXMLRPC false
+  ini_set "${QSSTV_CONF}" PERSONAL onlinestatusenabled false
+  ini_set "${QSSTV_CONF}" HYBRID enableHybridRx false
+  ini_set "${QSSTV_CONF}" HYBRID enableHybridNotify false
+  ini_set "${QSSTV_CONF}" FTPCONFIG enableFTP false
+  ini_set "${QSSTV_CONF}" RX autoSave true
+
+  if [[ -e /dev/et-audio ]] && arecord -l 2>/dev/null | grep -q ET_AUDIO; then
+    /opt/emcomm-tools/bin/et-audio update-config
+  fi
+
+  /usr/bin/qsstv > /dev/null 2>&1 &
+  QSSTV_PID=$!
+  sleep 5
+  kill -0 ${QSSTV_PID} 2>/dev/null || { qsstv_restore; fail "QSSTV did not start."; }
+  et-log "net-rx: QSSTV ready (receive only, auto-save on)"
+}
+
+# SIGTERM: QSSTV does not save its settings, so the user's file comes back as is.
+qsstv_stop() {
+  kill ${QSSTV_PID} 2>/dev/null
+  for i in $(seq 1 10); do kill -0 ${QSSTV_PID} 2>/dev/null || break; sleep 1; done
+  kill -9 ${QSSTV_PID} 2>/dev/null
+  qsstv_restore
+}
+
+# Folders QSSTV saves received pictures to (from the user's settings).
+qsstv_image_dirs() {
+  local conf="${QSSTV_CONF}"
+  [[ -e "${QSSTV_SAVED}" ]] && conf="${QSSTV_SAVED}"
+  local sstv drm
+  sstv=$(sed -n 's|^rxSSTVImagesPath=||p' "${conf}" 2>/dev/null | head -1)
+  drm=$(sed -n 's|^rxDRMImagesPath=||p' "${conf}" 2>/dev/null | head -1)
+  echo "${sstv:-${HOME}/qsstv/rx_sstv/}"
+  echo "${drm:-${HOME}/qsstv/rx_drm/}"
+}
+
 #######
 # Radio
 #######
 
 tune() {
   local hz=$1 mode
+  local width
   mode=$(sj .rig_mode); [[ -z "${mode}" ]] && mode=PKTUSB
+  width=$(sj .rig_width); [[ -z "${width}" ]] && width=3000
   et-log "net-rx: tuning radio to ${hz} Hz ${mode}"
   rigctl -m 2 F "${hz}" || fail "Could not tune the radio. Is it on and connected?"
-  rigctl -m 2 M "${mode}" 3000 || et-log "net-rx: could not set ${mode} 3000 Hz; check the radio mode"
+  rigctl -m 2 M "${mode}" "${width}" || et-log "net-rx: could not set ${mode} ${width} Hz; check the radio mode"
 }
 
 mhz() {
@@ -493,13 +581,46 @@ collect_messages() {
   xdg-open "${msgs}" > /dev/null 2>&1 &
 }
 
+# New pictures QSSTV saved during the session.
+collect_images() {
+  local marker=$1 out count=0
+  out=$(out_dir)
+  while IFS= read -r -d '' f; do
+    local name dest n=2
+    name=$(basename "${f}")
+    dest="${out}/${name}"
+    while [[ -e "${dest}" ]]; do dest="${out}/${name%.*}-${n}.${name##*.}"; n=$((n + 1)); done
+    cp "${f}" "${dest}"
+    count=$((count + 1))
+  done < <(qsstv_image_dirs | while read -r d; do
+             [[ -d "${d}" ]] && find "${d}" -maxdepth 1 -type f \
+               \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.bmp' -o -iname '*.gif' -o -iname '*.jp2' \) \
+               -newer "${marker}" -print0
+           done)
+
+  if [[ ${count} -eq 0 ]]; then
+    rmdir "${out}" 2>/dev/null
+    notify_user "No pictures received. ${SRC_MISSED}"
+    return 1
+  fi
+  et-log "net-rx: ${SRC_NAME}: ${count} pictures saved in ${out}"
+  notify_user "Received ${count} pictures. Saved in ${out}"
+  xdg-open "${out}" > /dev/null 2>&1 &
+}
+
 #########
 # Session
 #########
 
+STOP_REQUESTED=0
+
+# Sleeps can be cut short by 'et-net-rx stop' (SIGUSR1).
 sleep_until() {
   local now; now=$(date -u +%s)
-  [[ $1 -gt ${now} ]] && sleep $(( $1 - now ))
+  [[ $1 -gt ${now} && ${STOP_REQUESTED} -eq 0 ]] || return 0
+  sleep $(( $1 - now )) &
+  SLEEP_PID=$!
+  wait ${SLEEP_PID} 2>/dev/null
 }
 
 # Run one session over "start end hz" lines (epoch seconds) on stdin.
@@ -507,6 +628,10 @@ run_session() {
   local windows marker
   windows=$(cat)
   marker=$(mktemp)
+
+  mkdir -p "${RX_DATA_DIR}"
+  echo "${BASHPID}" > "${SESSION_PID_FILE}"
+  trap 'STOP_REQUESTED=1; kill ${SLEEP_PID} 2>/dev/null' USR1
 
   case ${SRC_APP} in
     fldigi)
@@ -517,26 +642,35 @@ run_session() {
       js8_start
       js8_capture_start
       ;;
+    qsstv)
+      qsstv_start
+      ;;
   esac
 
   while read -r start end hz; do
+    [[ ${STOP_REQUESTED} -eq 1 ]] && break
     [[ $(date -u +%s) -ge ${end} ]] && continue
     sleep_until ${start}
+    [[ ${STOP_REQUESTED} -eq 1 ]] && break
     tune ${hz}
-    notify_user "Listening on $(mhz ${hz}) MHz. Leave the radio on."
+    notify_user "Listening on $(mhz ${hz}) MHz until $(date -u -d @${end} +%H%M)Z. Leave the radio on."
     sleep_until ${end}
   done <<< "${windows}"
 
+  rm -f "${SESSION_PID_FILE}"
   case ${SRC_CAPTURE} in
     text)     fldigi_text_stop; collect_text ;;
     files)    collect_files "${marker}" ;;
     messages) js8_capture_stop; collect_messages ;;
+    images)   qsstv_stop; collect_images "${marker}" ;;
   esac
   rm -f "${marker}"
 }
 
 receive() {
   local day; day=$(sj .day)
+  # On-demand sources (no schedule) start now with their defaults.
+  [[ -z "${day}" ]] && { listen; return; }
   local first; first=$(jq -r '.windows[0].start' "${SRC}")
 
   local schedule; schedule=$(sj .schedule)
@@ -564,8 +698,8 @@ receive() {
 }
 
 listen() {
-  local hz minutes=$2 now
-  hz=$(awk -v m="$1" 'BEGIN { printf "%d", m * 1000000 + 0.5 }')
+  local mhz=${1:-$(sj .listen.mhz)} minutes=${2:-$(sj .listen.minutes)} hz now
+  hz=$(awk -v m="${mhz}" 'BEGIN { printf "%d", m * 1000000 + 0.5 }')
   [[ ${hz} -gt 0 && ${minutes} =~ ^[0-9]+$ ]] || { usage; exit 1; }
   now=$(date -u +%s)
   echo "${now} $(( now + minutes * 60 )) ${hz}" | run_session
@@ -580,7 +714,8 @@ list() {
       [[ " ${seen} " == *" ${id} "* ]] && continue
       seen+=" ${id}"
       jq -r --arg id "${id}" --argjson names '["","Mon","Tue","Wed","Thu","Fri","Sat","Sun"]' \
-        '"\($id)\t\(.name) (\($names[.day]) \(.windows[0].start)Z, \(.app))"' "${f}"
+        'if .day then "\($id)\t\(.name) (\($names[.day]) \(.windows[0].start)Z, \(.app))"
+         else ((.listen.mhz | tostring | split(".")) as $p | "\($id)\t\(.name) (on demand, \($p[0]).\((($p[1] // "") + "000")[0:3]) MHz, \(.app))") end' "${f}"
     done
   done | awk -F'\t' '{ printf "%-20s %s\n", $1, $2 }'
 }
@@ -603,10 +738,18 @@ case $1 in
     receive
     ;;
   listen)
-    [[ $# -eq 4 ]] || { usage; exit 1; }
+    [[ $# -ge 2 && $# -le 4 ]] || { usage; exit 1; }
     load_source "$2"
     [[ -z "${ET_NET_RX_INHIBITED}" ]] && inhibit "$@"
     listen "$3" "$4"
+    ;;
+  stop)
+    pid=$(cat "${SESSION_PID_FILE}" 2>/dev/null)
+    if [[ -n "${pid}" ]] && kill -USR1 "${pid}" 2>/dev/null; then
+      notify_user "Stopping. Collecting what was received."
+    else
+      notify_user "No receive session is running."
+    fi
     ;;
   verify)
     [[ $# -eq 3 && -f "$3" ]] || { usage; exit 1; }

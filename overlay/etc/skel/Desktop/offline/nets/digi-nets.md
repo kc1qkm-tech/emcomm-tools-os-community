@@ -59,3 +59,9 @@ The menu entries above run `et-net-rx`. To see every source, run
 `et-net-rx list`. To add your own, copy a file from
 `/opt/emcomm-tools/conf/net-rx.d/` to `~/.config/emcomm-tools/net-rx.d/`
 and edit it.
+
+Pictures: **Receive ISS SSTV** (145.800 FM, during ARISS events) and
+**Receive SSTV (20 m)** collect SSTV pictures with QSSTV into
+`~/Desktop/SSTV/<date>/`. More: `sstv-40m`, `sstv-80m`, `dsstv-20m`
+(digital SSTV). QSSTV cannot transmit during these sessions. **Stop
+Receiving** ends any session early and keeps what arrived.

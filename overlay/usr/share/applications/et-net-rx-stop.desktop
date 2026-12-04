@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Name=Stop Receiving
+Comment=End the running net-rx session early and collect what arrived
+Exec=/opt/emcomm-tools/bin/et-net-rx stop
+Icon=process-stop
+Terminal=false
+X-MultipleArgs=false
+Type=Application
+Categories=HamRadio;
+StartupNotify=false

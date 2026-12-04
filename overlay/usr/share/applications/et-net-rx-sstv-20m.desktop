@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Name=Receive SSTV (20 m)
+Comment=Collect SSTV pictures on 14.230 USB for 1 hour (receive only)
+Exec=/opt/emcomm-tools/bin/et-net-rx receive sstv-20m
+Icon=qsstv
+Terminal=false
+X-MultipleArgs=false
+Type=Application
+Categories=HamRadio;
+StartupNotify=false

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Name=Receive ISS SSTV
+Comment=Collect SSTV pictures from the ISS on 145.800 FM for 2 hours (receive only)
+Exec=/opt/emcomm-tools/bin/et-net-rx receive iss-sstv
+Icon=qsstv
+Terminal=false
+X-MultipleArgs=false
+Type=Application
+Categories=HamRadio;
+StartupNotify=false

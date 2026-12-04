@@ -1,0 +1,11 @@
+{
+  "name": "SSTV calling frequency, 40 m",
+  "app": "qsstv",
+  "listen": { "mhz": 7.171, "minutes": 60 },
+  "rig_mode": "PKTLSB",
+  "rig_width": 3000,
+  "capture": "images",
+  "verify": { "type": "none" },
+  "folder": "SSTV",
+  "missed": "Try again later, or another band."
+}
