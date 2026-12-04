@@ -2,7 +2,7 @@
 #
 # Author  : to_debian
 # Date    : 3 December 2026
-# Purpose : Start CommStat from a per-user copy
+# Purpose : Start CommStat from a per-user copy, with first-run presets
 #
 # CommStat keeps its database (traffic.db3) and settings (config.ini) in its
 # program folder, so each user runs a copy in their home directory. The copy
@@ -33,4 +33,50 @@ cd "${USER_DIR}" || exit 1
 # Use only Debian's packages and the venv: other ETC tools pip-install newer
 # numpy into ~/.local, which breaks Debian's pandas.
 export PYTHONNOUSERSITE=1
+
+# Once per user: fill CommStat's first-run settings from EmComm Tools, so it
+# works without visiting Settings first. Each part is skipped if already set.
+#   - callsign and grid (from et-user and et-system-info)
+#   - a JS8 connection to this computer's JS8Call (127.0.0.1:2442), with
+#     automatic STATREP acknowledgements off
+#   - groups from JS8Call's own group list
+PRESETS_DONE="${USER_DIR}/.etc-presets-done"
+if [[ ! -e "${PRESETS_DONE}" ]]; then
+  [[ -e traffic.db3 ]] || cp traffic.db3.template traffic.db3
+  USER_CONF="${ET_USER_CONFIG:-${HOME}/.config/emcomm-tools/user.json}"
+  CALLSIGN=$(jq -r '.callsign // empty' "${USER_CONF}" 2>/dev/null)
+  GRID=$(et-system-info grid 2>/dev/null)
+  JS8_GROUPS=$(sed -n 's/^MyGroups=//p' "${HOME}/.config/JS8Call.ini" 2>/dev/null | head -1)
+  "${APP_DIR}/venv/bin/python" -I - traffic.db3 "${CALLSIGN}" "${GRID}" "${JS8_GROUPS}" <<'PY' && touch "${PRESETS_DONE}"
+import re, sqlite3, sys
+from datetime import datetime, timezone
+
+db, callsign, grid, groups = sys.argv[1:5]
+callsign = callsign.strip().upper()
+conn = sqlite3.connect(db)
+cur = conn.cursor()
+
+if re.fullmatch(r"[A-Z0-9/]{3,10}", callsign) and callsign != "N0CALL" \
+        and re.fullmatch(r"[A-Ra-r]{2}[0-9]{2}([A-Xa-x]{2})?", grid.strip()):
+    cur.execute("UPDATE controls SET callsign = ?, gridsquare = ? "
+                "WHERE id = 1 AND IFNULL(callsign, '') = ''",
+                (callsign, grid.strip()[:2].upper() + grid.strip()[2:]))
+
+if cur.execute("SELECT COUNT(*) FROM js8_connectors").fetchone()[0] == 0:
+    cur.execute("INSERT INTO js8_connectors (rig_name, tcp_port, state, comment, date_added, "
+                "is_default, server, auto_connect, rf_ack) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                ("ETC JS8Call", 2442, "", "JS8Call on this computer (EmComm Tools)",
+                 datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"), 1, "127.0.0.1", 1, 0))
+
+if cur.execute("SELECT COUNT(*) FROM groups").fetchone()[0] == 0:
+    today = datetime.now().strftime("%Y-%m-%d")
+    for g in groups.split(","):
+        name = g.strip().lstrip("@").upper()
+        if re.fullmatch(r"[A-Z0-9]{1,8}", name):
+            cur.execute("INSERT OR IGNORE INTO groups (name, comment, url1, url2, date_added) "
+                        "VALUES (?, ?, '', '', ?)", (name, "From JS8Call (EmComm Tools)", today))
+conn.commit()
+PY
+fi
+
 exec "${APP_DIR}/venv/bin/python" commstat.py "$@"
