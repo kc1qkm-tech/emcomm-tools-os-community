@@ -18,6 +18,14 @@
 * Yaru top bar, as in r7; time servers are Debian's NTP pool
 * OpenJDK 20 replaced by OpenJDK 17; Python 2 removed (mbutil runs on Python 3)
 
+## 2027.XX.XX.R7.1 (7.1.0) Release Notes (Early 2027 release)
+
+* Reticulum
+  * Upgraded RNS to 1.6.2
+  * Upgraded LXMF to 1.3.2
+  * Upgraded LXST to 0.6.2
+  * TODO: Upgrade MeshChat fork
+
 ## 2026.11.26.R7 (7.0.0) Release Notes
 
 * Tier 1 radio PnP support
