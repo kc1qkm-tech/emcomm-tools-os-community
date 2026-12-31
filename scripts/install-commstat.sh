@@ -12,10 +12,10 @@ trap 'et-log "\"${last_command}\" command failed with exit code $?."' ERR
 . ./env.sh
 
 APP="commstat"
-VERSION="5.9.2"
+VERSION="6.3"
 FILE="${APP}-${VERSION}.zip"
 URL="https://commstat.app/downloads/${FILE}"
-SHA256="24dfdd8bdb437762b66a36eb4f9dcc8efac334402f1027653b1b4bdc2b01821c"
+SHA256="7ae2aac72c30e7b378600f7066ba460ca01cfd3f24e733f6b391161fd8ab0bec"
 INSTALL_DIR="/opt/${APP}-${VERSION}"
 LINK_PATH="/opt/${APP}"
 

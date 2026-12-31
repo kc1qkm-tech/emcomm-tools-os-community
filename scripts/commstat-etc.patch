@@ -1,11 +1,28 @@
-# EmComm Tools changes to CommStat 5.9.2 (GPL-3.0), applied by install-commstat.sh:
+# EmComm Tools changes to CommStat 6.3 (GPL-3.0), applied by install-commstat.sh:
 # - Removed the "Live Better" menu item
-# - Disabled program self-updates (CommStat versions come with ETC builds)
+# - Disabled program self-updates (CommStat versions come with ETC builds):
+#   server-pushed program_update, Maintenance-code module updates, and
+#   installing a staged updates/update.zip at start
 # - Start Off-Grid until the user chooses Online
 # - STATREP auto-acks (rf_ack) off unless enabled per JS8 connector
+diff -u a/commstat.py b/commstat.py
+--- a/commstat.py
++++ b/commstat.py
+@@ -48,6 +48,11 @@
+     Returns:
+         True if update was applied, False otherwise.
+     """
++    # EmComm Tools: program updates come with EmComm Tools builds, not from the server.
++    if UPDATE_ZIP.exists():
++        print("Ignoring staged update: updates are disabled in this EmComm Tools build")
++    return False
++
+     if not UPDATE_ZIP.exists():
+         return False
+ 
 diff -u a/connector_manager.py b/connector_manager.py
---- a/connector_manager.py	2026-12-03 19:01:42.211506015 -0500
-+++ b/connector_manager.py	2026-12-03 19:01:42.227506015 -0500
+--- a/connector_manager.py
++++ b/connector_manager.py
 @@ -178,7 +178,7 @@
          set_as_default: bool = False,
          server: str = DEFAULT_SERVER,
@@ -16,9 +33,9 @@ diff -u a/connector_manager.py b/connector_manager.py
          """
          Add a new connector.
 diff -u a/js8_connectors.py b/js8_connectors.py
---- a/js8_connectors.py	2026-12-03 19:01:42.211506015 -0500
-+++ b/js8_connectors.py	2026-12-03 19:01:42.227506015 -0500
-@@ -202,7 +202,7 @@
+--- a/js8_connectors.py
++++ b/js8_connectors.py
+@@ -211,7 +211,7 @@
  
              is_enabled = bool(conn.get("enabled", 1))
              auto       = bool(conn.get("auto_connect", 1))
@@ -27,7 +44,7 @@ diff -u a/js8_connectors.py b/js8_connectors.py
              rig     = conn.get("rig_name", "")
              server  = conn.get("server",   DEFAULT_SERVER)
              port    = str(conn.get("tcp_port", DEFAULT_TCP_PORT))
-@@ -276,12 +276,12 @@
+@@ -287,12 +287,12 @@
  
          # Default Auto/RF Ack = checked for a new row; for an edit, read from the underlying DB row.
          auto_default = True
@@ -43,9 +60,9 @@ diff -u a/js8_connectors.py b/js8_connectors.py
          self._iw_rf_ack.setChecked(rf_ack_default)
  
 diff -u a/little_gucci.py b/little_gucci.py
---- a/little_gucci.py	2026-12-03 19:01:42.207506015 -0500
-+++ b/little_gucci.py	2026-12-03 19:01:42.227506015 -0500
-@@ -4290,7 +4290,6 @@
+--- a/little_gucci.py
++++ b/little_gucci.py
+@@ -4590,7 +4590,6 @@
          # saved while the window is still alive.
          create_action(self.menubar, "Exit" + _MENUBAR_GAP, "exit", self.close)
          create_action(self.menubar, "What's New" + _MENUBAR_GAP, "whats_new", self._on_whats_new)
@@ -53,7 +70,7 @@ diff -u a/little_gucci.py b/little_gucci.py
  
          # Add status bar
          self.statusbar = QtWidgets.QStatusBar(self)
-@@ -5950,6 +5949,9 @@
+@@ -6264,6 +6263,9 @@
          Returns:
              True if download was successful, False otherwise
          """
@@ -63,7 +80,7 @@ diff -u a/little_gucci.py b/little_gucci.py
          try:
              lines = [line.strip() for line in content.split('\n') if line.strip()]
              if not lines or lines[0] != 'program_update':
-@@ -9199,10 +9201,6 @@
+@@ -9633,10 +9635,6 @@
          """Open the What's New page in the user's browser."""
          self._open_external_link("https://commstat.app/new-features.php", "What's New")
  
@@ -74,7 +91,7 @@ diff -u a/little_gucci.py b/little_gucci.py
      def _on_flock_camera_map(self) -> None:
          """Open the Flock Camera Map (deflock.org) in the user's browser."""
          self._open_external_link("https://maps.deflock.org/?lat=39.8283&lng=-98.5795&zoom=4.00", "Flock Camera Map")
-@@ -11098,7 +11096,7 @@
+@@ -11641,7 +11639,7 @@
          statrep row's own comments/remarks recording that the ack went out.
          """
          connector = self.connector_manager.get_connector_by_name(rig_name)
@@ -83,9 +100,23 @@ diff -u a/little_gucci.py b/little_gucci.py
              return
  
          my_callsign = self.get_callsign_for_rig(rig_name)
+diff -u a/maintenance.py b/maintenance.py
+--- a/maintenance.py
++++ b/maintenance.py
+@@ -160,6 +160,10 @@
+             return
+ 
+         if content.startswith("MODULE::"):
++            # EmComm Tools: program updates come with EmComm Tools builds, not from the server.
++            self.result_ready.emit(
++                "error", "Program updates are disabled in this EmComm Tools build.", {})
++            return
+             urls = [u.strip() for u in content[len("MODULE::"):].split(";") if u.strip()]
+             if not urls:
+                 self.result_ready.emit("invalid", "Code is invalid.", {})
 diff -u a/netguard.py b/netguard.py
---- a/netguard.py	2026-12-03 19:01:42.211506015 -0500
-+++ b/netguard.py	2026-12-03 19:01:42.227506015 -0500
+--- a/netguard.py
++++ b/netguard.py
 @@ -55,10 +55,10 @@
      try:
          config = read_config(_config_path())
